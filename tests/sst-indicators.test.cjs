@@ -1,0 +1,67 @@
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), ts = require('typescript')
+const root = path.resolve(__dirname, '..'), cache = new Map(), calls = []
+let respond = () => ({ ok: true, data: [] }), responseStatus = 200
+function load(file) {
+  const full = path.resolve(root, file)
+  if (cache.has(full)) return cache.get(full)
+  const module = { exports: {} }; cache.set(full, module.exports)
+  const code = ts.transpileModule(fs.readFileSync(full, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  new Function('module', 'exports', 'require', code)(module, module.exports, name => name === '@/lib/apiClient' ? { apiFetch: async url => { calls.push(url); const body = respond(url); return { ok: responseStatus === 200, status: responseStatus, json: async () => body } } } : name.startsWith('.') ? load(path.relative(root, path.resolve(path.dirname(full), `${name}.ts`))) : require(name))
+  return module.exports
+}
+const catalog = load('lib/sst-indicators/catalog.ts'), model = load('lib/sst-indicators/model.ts'), adapter = load('lib/sst-indicators/adapter.ts')
+const def = code => catalog.definitions.find(d => d.code === code), period = { start: '2026-01-01', end: '2026-12-31' }
+const source = rows => ({ state: 'READY', records: rows })
+const evaluate = (code, sources = {}, p = period) => model.evaluate(def(code), sources, p, 'company', '2026-12-03')
+async function main() {
+  assert.equal(catalog.definitions.length, 28)
+  assert.deepEqual(['structure', 'process', 'result'].map(c => catalog.definitions.filter(d => d.category === c).length), [9, 9, 10])
+  assert.equal(model.periodRange(2024, 'BIMONTHLY', 1).end, '2024-02-29')
+  assert.equal(model.periodRange(2024, 'MONTHLY', 2).end, '2024-02-29')
+  assert.equal(model.periodRange(NaN, 'ANNUAL', 1).start, '')
+  assert.equal(model.validPeriod({ start: '2026-02-31', end: '2026-03-31' }), false)
+  const inspections = source([{ id: '1', companyId: 'company', action: 'INSPECTION', date: '2026-01-10', result: 'COMPLIES', copasstParticipated: true }, { id: '2', companyId: 'company', action: 'INSPECTION', date: '2026-02-10', result: 'PARTIAL', copasstParticipated: false }, { id: '3', action: 'MAINTENANCE', date: '2026-02-10', result: 'COMPLIES', copasstParticipated: true }])
+  assert.equal(evaluate('P7', { inspections }).value, 50)
+  assert.equal(evaluate('R10', { inspections }).value, 50)
+  const zero = evaluate('P7', { inspections: source([{ action: 'INSPECTION', date: '2026-01-10', result: 'DOES_NOT_COMPLY', copasstParticipated: false }]) })
+  assert.equal(zero.value, 0); assert.equal(zero.status, 'CALCULATED'); assert.equal(zero.origin, 'DERIVED')
+  assert.equal(model.demoIndicator(zero, def('P7'), true).origin, 'DERIVED')
+  const empty = evaluate('P7', { inspections: source([]) })
+  assert.equal(empty.value, null); assert.equal(model.demoIndicator(empty, def('P7'), true).status, 'NO_RECORDS')
+  for (const state of ['ERROR', 'FORBIDDEN']) { const failed = evaluate('P7', { inspections: { state, records: [] } }); assert.equal(model.demoIndicator(failed, def('P7'), true).status, state) }
+  const crossTenant = evaluate('P7', { inspections: source([{ ...inspections.records[0], companyId: 'other' }]) })
+  assert.equal(crossTenant.status, 'ERROR')
+  const missing = evaluate('R1', {}, { start: '2026-01-01', end: '2026-01-31' })
+  assert.equal(model.demoIndicator(missing, def('R1'), false).value, null)
+  const demo = model.demoIndicator(missing, def('R1'), true)
+  assert.equal(demo.origin, 'DEMO'); assert.equal(model.officialItems([zero, demo]).length, 1)
+  assert.deepEqual(model.demoIndicator(missing, def('R1'), true), demo)
+  assert.equal(evaluate('R1').status, 'NOT_APPLICABLE')
+  const training = source([{ id: 'a', date: '2026-01-10', status: 'FINALIZADA', attendance: [{ status: 'ATTENDED' }, { status: 'ABSENT' }] }, { id: 'b', date: '2026-02-10', status: 'ACTIVE', attendance: [{ status: 'ATTENDED' }] }, { id: 'c', date: '2026-01-10', status: 'CANCELADA', attendance: [{ status: 'ATTENDED' }] }])
+  assert.equal(evaluate('P3', { training }).value, 50)
+  assert.equal(evaluate('P4', { attendance: training }).value, 2 / 3 * 100)
+  const noDenominator = evaluate('P4', { attendance: source([{ id: 'a', date: '2026-01-10', status: 'ACTIVE', attendance: [] }]) })
+  assert.equal(noDenominator.denominator, 0); assert.equal(noDenominator.value, null); assert.equal(model.demoIndicator(noDenominator, def('P4'), true).origin, 'NONE')
+  const environmental = source([{ kind: 'MEASUREMENT', measurementDate: '2026-01-01', result: 'COMPLIES' }, { kind: 'MEASUREMENT', measurementDate: '2026-01-02', result: 'IN_EVALUATION' }, { kind: 'PROCEDURE', date: '2026-01-01', result: 'DOES_NOT_COMPLY' }])
+  assert.equal(evaluate('R9', { environment: environmental }).value, 100)
+  assert.equal(evaluate('R9', { environment: environmental }).supplements[0].value, 1)
+  const evaluations = source([{ date: '2026-01-01', status: 'DRAFT', totalPercentage: 100 }, { date: '2026-01-02', status: 'SIGNED', totalPercentage: 72, totalScore: 72, totalPossible: 100 }])
+  assert.equal(evaluate('P1', { evaluations }).value, 72); assert.equal(evaluate('P1', { evaluations }).origin, 'API')
+  assert.equal(evaluate('P2', { work: source([{ year: 2026, status: 'APPROVED' }]) }).value, null, 'Approval is never execution')
+  const month1 = evaluate('P7', { inspections }, { start: '2026-01-01', end: '2026-01-31' }), month2 = evaluate('P7', { inspections }, { start: '2026-02-01', end: '2026-02-28' })
+  assert.equal(month1.value, 100); assert.equal(month2.value, 0); assert.equal(month1.denominator, 1)
+  calls.length = 0
+  respond = url => ({ ok: true, data: { items: [{ id: url.includes('page=1') ? 'a' : 'b' }], total: 2 } })
+  assert.equal((await adapter.readAll('/test')).length, 2); assert.equal(calls.length, 2)
+  respond = () => ({ ok: true, data: { items: [{ id: 'same' }], total: 2 } })
+  await assert.rejects(() => adapter.readAll('/test'), /repitió/)
+  respond = () => ({ ok: true, data: [] }); calls.length = 0
+  const denied = await adapter.loadSources(() => false)
+  assert.equal(calls.length, 0); assert.equal(denied.inspections.state, 'FORBIDDEN')
+  responseStatus = 403; respond = () => ({ ok: false, message: 'Forbidden' })
+  const failed = await adapter.loadSources(() => true)
+  assert.equal(failed.inspections.state, 'FORBIDDEN')
+  assert.ok(!fs.readFileSync(path.join(root, 'app/dashboard/sst-indicators/page.tsx'), 'utf8').includes('localStorage'))
+  console.log('SST indicator checks passed: 9/9/10, periods, real ratios, zero/null, snapshots gaps, official/demo isolation, tenants, pagination and permissions')
+}
+main().catch(error => { console.error(error); process.exitCode = 1 })
