@@ -2,8 +2,10 @@ export type NotificationType =
   | "TRAINING_CREATED"
   | "TRAINING_REMINDER"
   | "PREVENTIVE_MEASURE_REMINDER"
+  | "STORAGE_USAGE_WARNING"
+  | "STORAGE_CAPACITY_REACHED"
 
-export type NotificationReferenceType = "TRAINING" | "PREVENTIVE_MEASURE"
+export type NotificationReferenceType = "TRAINING" | "PREVENTIVE_MEASURE" | "SUBSCRIPTION"
 
 export type NotificationItem = {
   id: string

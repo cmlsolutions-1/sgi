@@ -58,7 +58,8 @@ export function downloadIndicatorSummary(state: IndicatorsState, year: string, q
 export function downloadAnnualReport(report: AnnualReport) {
   const year = text(report.values.year)
   const warnings = reportWarnings(report, text(report.values.level) as Level)
-  const pdf = document("Reporte anual de autogestión PESV", `Corte: ${year}-12-31 · ${warnings.length ? "BORRADOR · Información pendiente" : "Documento para revisión y presentación"}`)
+  const status = report.presentations.length ? "PRESENTADO" : report.remoteStatus === "DRAFT" || warnings.length ? "BORRADOR" : "Documento para revisión y presentación"
+  const pdf = document("Reporte anual de autogestión PESV", `Corte: ${year}-12-31 · ${report.reportVersion ? `Versión ${report.reportVersion} · ` : ""}${status}`)
   if (warnings.length) pdf.table(["Pendientes de validación"], warnings.map(w => [w]))
   pdf.table(["Información", "Datos de la organización"], [
     ["Razón social / NIT", `${text(report.values.companyName)}\n${text(report.values.nit)}`], ["Dirección / teléfono", `${text(report.values.address)}\n${text(report.values.phone)}`],

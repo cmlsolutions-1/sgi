@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button"
 import { CreateUserDialog } from "@/components/manager/super-admin/dialogs/CreateUserDialog"
 import { ChangeCompanyAdminPasswordDialog } from "@/components/manager/super-admin/dialogs/ChangeCompanyAdminPasswordDialog"
 import { EditCompanyAdminDialog } from "@/components/manager/super-admin/dialogs/EditCompanyAdminDialog"
-import { Loader2, RefreshCw, AlertTriangle, Settings } from "lucide-react"
+import { Loader2, RefreshCw, AlertTriangle, Settings, Copy } from "lucide-react"
+import { toast } from "sonner"
 
 type Props = {
   companyName?: string
@@ -38,6 +39,15 @@ export function UsersCard({
   onRefresh,
   onOpenModules,
 }: Props) {
+  async function copyUserId(id: string) {
+    try {
+      await navigator.clipboard.writeText(id)
+      toast.success("ID del usuario copiado")
+    } catch {
+      toast.error("No se pudo copiar el ID. Puedes seleccionarlo y copiarlo manualmente.")
+    }
+  }
+
   const getStatusBadge = (status: User["status"]) => {
     const isActive = status === "ACTIVE"
     return (
@@ -123,20 +133,27 @@ export function UsersCard({
             {users.map((u) => (
               <div
                 key={u.id}
-                className="flex items-center justify-between p-4 rounded-lg border border-border bg-white shadow-sm"
+                className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-lg border border-border bg-white shadow-sm"
               >
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="font-semibold text-foreground">{u.name}</p>
+                <div className="min-w-0 flex-1 basis-64">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="break-words font-semibold text-foreground">{u.name}</p>
                     {getStatusBadge(u.status)}
                   </div>
-                  <p className="text-sm text-muted-foreground">{u.email}</p>
+                  <p className="break-words text-sm text-muted-foreground">{u.email}</p>
+                  <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                    <span className="shrink-0">ID:</span>
+                    <code className="min-w-0 select-all break-all">{u.id}</code>
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0" title="Copiar ID del usuario" aria-label={`Copiar ID de ${u.name}`} onClick={() => void copyUserId(u.id)}>
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                   <p className="text-xs text-muted-foreground mt-1">
                     Teléfono: {u.phone} • Roles: {u.roles.map((r) => r.name).join(", ")}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 ml-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <EditCompanyAdminDialog
                     disabled={loading}
                     companyName={companyName}

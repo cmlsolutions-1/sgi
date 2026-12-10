@@ -10,13 +10,13 @@ const rows = (value: unknown): Row[] => Array.isArray(value) ? value as Row[] : 
 const str = (value: unknown) => value == null ? "" : String(value)
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.map(String) : []
 const ids: Record<string, string> = { tsv: "TSV", cost: "SSV", identified: "RSVI", critical: "GRV", goals: "CM", work: "CPlan", hours: "EJLC", speedCoverage: "GVE", speedExcess: "ELVL", inspections: "IDP", maintenance: "CPMVh", training: "CPFSV", coverage: "Cobertura", audit: "NCAC" }
-export type ApiDefinition = { id: string; name: string; formula: string; frequency: string; levels: string[]; requiresLoss?: boolean }
+export type ApiDefinition = { id: string; name: string; description?: string; formula: string; frequency: string; levels: string[]; requiresLoss?: boolean }
 export function assertIndicatorDefinition(definition: IndicatorDefinition, remote: ApiDefinition[]) {
   const match = remote.find(row => row.id === ids[definition.id])
   const frequencies: Record<string, string> = { MONTHLY: "Mensual", QUARTERLY: "Trimestral", ANNUAL: "Anual" }
   const sameLevels = match && [...match.levels].sort().join("|") === [...definition.levels].sort().join("|")
   const meanings: Record<string, RegExp> = { cost: /cost/i, identified: /identifica/i, critical: /alt|cr[ií]tic/i, goals: /meta/i, hours: /exceso/i, speedCoverage: /velocidad/i, speedExcess: /velocidad/i }
-  const sameMeaning = !meanings[definition.id] || meanings[definition.id].test(match?.name ?? "")
+  const sameMeaning = !meanings[definition.id] || meanings[definition.id].test(`${match?.name ?? ""} ${match?.description ?? ""}`)
   if (!match || !sameMeaning || match.formula !== definition.formula || (frequencies[match.frequency] ?? match.frequency) !== definition.frequency || Boolean(match.requiresLoss) !== Boolean(definition.loss) || !sameLevels) {
     throw new Error(`El contrato del indicador ${definition.code} no coincide con su fórmula, frecuencia, nivel o pérdida en SafeCloud. El backend debe alinearlo antes de guardar; no se enviarán variables con otro significado.`)
   }
@@ -49,17 +49,23 @@ async function evidence(resource: PesvResource, id: string): Promise<Evidence[]>
 }
 const snapshotSeparator = "\n\n--- Ficha SafeCloud ---\n"
 function mapMeasurement(row: Row, sheets: IndicatorSheet[], remote: ApiDefinition[]): Measurement {
-  const definition = localDefinition(row.indicatorId)
-  assertIndicatorDefinition(definition, remote)
+  let definition = localDefinition(row.indicatorId)
   const links = object(row.links), sheetRef = object(links.sheet)
+  const capturedDefinition = object(links.definition)
+  assertIndicatorDefinition(definition, capturedDefinition.id ? [capturedDefinition as ApiDefinition] : remote)
+  if (capturedDefinition.id) definition = { ...definition, name: str(capturedDefinition.name) || definition.name, description: str(capturedDefinition.description) || definition.description }
   let sourceDetails = str(row.sourceDetails)
   let sheet = sheets.find(s => s.remoteId === row.sheetId)
   const index = sourceDetails.lastIndexOf(snapshotSeparator)
+  const completeSnapshot = sheetRef.id && sheetRef.indicatorId === row.indicatorId && Number(sheetRef.year) === Number(row.year) && Array.isArray(sheetRef.workActivityIds) && ["name", "description", "sources", "sourceReliability", "baseline", "target", "responsibleId"].every(key => typeof sheetRef[key] === "string")
+  if (completeSnapshot) sheet = mapSheet(sheetRef as Row, { workActivities: [] } as unknown as Catalogs)
   if (index >= 0) {
-    const stored = object(JSON.parse(sourceDetails.slice(index + snapshotSeparator.length)))
-    if (stored.id === definition.id && stored.year === str(row.year)) sheet = stored as IndicatorSheet
+    if (!completeSnapshot) {
+      const stored = object(JSON.parse(sourceDetails.slice(index + snapshotSeparator.length)))
+      if (stored.id === definition.id && stored.year === str(row.year)) sheet = stored as IndicatorSheet
+    }
     sourceDetails = sourceDetails.slice(0, index)
-  } else if (sheet && Number(sheetRef.version) !== sheet.remoteVersion) {
+  } else if (!completeSnapshot && sheet && Number(sheetRef.version) !== sheet.remoteVersion) {
     throw new Error("El backend no conserva la ficha completa de una medición histórica. Se necesita su snapshot para mostrarla sin reemplazarla por la ficha actual.")
   }
   if (!sheet) throw new Error("La medición no incluye una ficha histórica disponible")
@@ -71,12 +77,15 @@ function mapMeasurement(row: Row, sheets: IndicatorSheet[], remote: ApiDefinitio
     evidence: [], ...(row.supersedesId ? { supersedesId: str(row.supersedesId) } : {}), ...(row.correctionReason ? { correctionReason: str(row.correctionReason) } : {}),
   }
 }
-function mapReview(row: Row, measurements: Measurement[]): CsvReview {
+function mapReview(row: Row, measurements: Measurement[], remote: ApiDefinition[] = []): CsvReview {
   const links = object(row.links)
+  const captured = rows(links.measurements)
+  const historical = captured.length && captured.every(m => m.numerator !== undefined && object(object(m.links).sheet).sourceReliability !== undefined)
+    ? captured.map(m => mapMeasurement(m, [], remote)) : strings(row.measurementIds).map(id => measurements.find(m => m.id === id)).filter((m): m is Measurement => Boolean(m))
   return {
     id: row.id, year: str(row.year), quarter: str(row.quarter), date: str(row.date), reviewerIds: strings(row.reviewerIds),
     reviewerNames: rows(links.reviewers).map(p => str(p.employeeName ?? p.name)), conclusion: str(row.conclusion), decisions: str(row.decisions),
-    measurements: strings(row.measurementIds).map(id => measurements.find(m => m.id === id)).filter((m): m is Measurement => Boolean(m)), evidence: [], createdAt: str(row.CreatedAt ?? row.createdAt),
+    measurements: historical, evidence: [], createdAt: str(row.CreatedAt ?? row.createdAt),
   }
 }
 type ReportApiRow = { id?: string; category: string; label: string; value: string | number | null; source: string; observations?: string }
@@ -86,12 +95,11 @@ export function annualReportPayload(report: AnnualReport) {
   for (const group of ["objectives", "nextObjectives", "programs", "nextPrograms"] as const) {
     data.push({ category: "RELATED_RECORDS", label: group, value: JSON.stringify(report[group]), source: "SafeCloud" })
   }
-  // The API owns the annual cutoff; preserve full historical display snapshots alongside its minimal ID/result snapshot.
-  data.push({ category: "SNAPSHOT", label: "measurements", value: JSON.stringify(report.measurements.map(({ evidence, ...m }) => ({ ...m, evidence: evidence.map(e => ({ ...e })) }))), source: "SafeCloud" })
-  data.push({ category: "SNAPSHOT", label: "reviews", value: JSON.stringify(report.reviews), source: "SafeCloud" })
-  return { year: Number(report.values.year), level: report.values.level, rows: data, steps: report.steps.map(s => ({ step: String(s.step), status: s.status, observations: s.observations })) }
+  const pendingSteps = report.steps.filter(s => !s.observations.trim())
+  if (pendingSteps.length) throw new Error(`El backend todavía exige observaciones en los pasos ${pendingSteps.map(s => s.step).join(", ")}, incluso para guardar un borrador.`)
+  return { year: Number(report.values.year), level: report.values.level, status: "DRAFT" as const, rows: data, steps: report.steps.map(s => ({ step: String(s.step), status: s.status, observations: s.observations })) }
 }
-function mapReport(row: Row, measurements: Measurement[], reviews: CsvReview[]): AnnualReport {
+function mapReport(row: Row, measurements: Measurement[], reviews: CsvReview[], remote: ApiDefinition[]): AnnualReport {
   const data = rows(row.rows)
   const snapshot = object(row.sourceSnapshot)
   const values = Object.fromEntries(data.filter(r => r.category === "ORGANIZATION").map(r => [str(r.label), str(r.value)])) as Values
@@ -101,15 +109,26 @@ function mapReport(row: Row, measurements: Measurement[], reviews: CsvReview[]):
     return typeof found?.value === "string" ? JSON.parse(found.value) as T : fallback
   }
   const inventory = (group: string): ReportRow[] => data.filter(r => r.category === group).map(r => ({ id: r.id, label: str(r.label), category: str(r.source), count: Number(r.value) }))
+  const native = Array.isArray(snapshot.measurements) && (rows(snapshot.measurements).length > 0 || Boolean(snapshot.capturedAt)) && rows(snapshot.measurements).every(m => m.numerator !== undefined && object(object(m.links).sheet).sourceReliability !== undefined)
+  const historicalMeasurements = native ? rows(snapshot.measurements).map(m => mapMeasurement(m, [], remote)) : parsed("SNAPSHOT", "measurements", rows(snapshot.measurements).map(m => measurements.find(item => item.id === m.id)).filter((m): m is Measurement => Boolean(m)))
+  const historicalReviews = native && Array.isArray(snapshot.reviews) ? rows(snapshot.reviews).map(r => mapReview(r, historicalMeasurements, remote)) : parsed("SNAPSHOT", "reviews", rows(snapshot.reviews).map(r => reviews.find(item => item.id === r.id)).filter((r): r is CsvReview => Boolean(r)))
+  const capturedDocuments = rows(snapshot.documents)
+  if (Array.isArray(snapshot.documents)) {
+    for (const measurement of historicalMeasurements) measurement.evidence = capturedDocuments.filter(d => d.referenceId === measurement.id).map(d => snapshotEvidence(d, "indicatorMeasurements", measurement.id))
+    for (const review of historicalReviews) review.evidence = capturedDocuments.filter(d => d.referenceId === review.id).map(d => snapshotEvidence(d, "indicatorReviews", review.id))
+  }
   return {
-    id: row.id, remoteVersion: Number(row.version), values, fleet: inventory("fleet"), actors: inventory("actors"), contractors: inventory("contractors"), fines: inventory("fines"),
+    id: row.id, remoteVersion: Number(row.version), reportVersion: Number(row.reportVersion) || undefined, remoteStatus: str(row.status), sourceMissing: strings(object(snapshot.completeness).missing), values, fleet: inventory("fleet"), actors: inventory("actors"), contractors: inventory("contractors"), fines: inventory("fines"),
     steps: rows(row.steps).map(s => ({ step: Number(s.step), status: str(s.status) as StepResult["status"], observations: str(s.observations) })),
-    measurements: parsed("SNAPSHOT", "measurements", rows(snapshot.measurements).map(m => measurements.find(item => item.id === m.id)).filter((m): m is Measurement => Boolean(m))),
-    reviews: parsed("SNAPSHOT", "reviews", rows(snapshot.reviews).map(r => reviews.find(item => item.id === r.id)).filter((r): r is CsvReview => Boolean(r))),
+    measurements: historicalMeasurements,
+    reviews: historicalReviews,
     objectives: parsed("RELATED_RECORDS", "objectives", []), nextObjectives: parsed("RELATED_RECORDS", "nextObjectives", []), programs: parsed("RELATED_RECORDS", "programs", []), nextPrograms: parsed("RELATED_RECORDS", "nextPrograms", []),
     evidence: [], createdAt: str(row.CreatedAt ?? row.createdAt),
     presentations: rows(row.presentations).map(p => ({ date: str(p.date), authority: str(p.audience), reference: str(p.title), at: str(p.createdAt) })),
   }
+}
+function snapshotEvidence(row: Row, resource: PesvResource, ownerId: string): Evidence {
+  return { id: row.id, name: str(row.originalName), mime: str(row.mimeType), uploadedAt: str(row.createdAt), url: pesvDocumentUrl(resource, ownerId, row.id) }
 }
 export async function loadApiIndicators(catalogs: Catalogs) {
   const [remoteDefinitions, protocol, sheetRows, measurementRows, reviewRows, reportRows] = await Promise.all([
@@ -124,16 +143,17 @@ export async function loadApiIndicators(catalogs: Catalogs) {
   ])
   const sheets = sheetDetails.map(row => mapSheet(row, catalogs))
   const measurements = await Promise.all(measurementDetails.map(async row => ({ ...mapMeasurement(row, sheets, remoteDefinitions), evidence: await evidence("indicatorMeasurements", row.id) })))
-  const reviews = await Promise.all(reviewDetails.map(async row => ({ ...mapReview(row, measurements), evidence: await evidence("indicatorReviews", row.id) })))
+  const reviews = await Promise.all(reviewDetails.map(async row => ({ ...mapReview(row, measurements, remoteDefinitions), evidence: await evidence("indicatorReviews", row.id) })))
   const reportDetails = await Promise.all(reportRows.filter(alive).map(row => getPesv<Row>("indicatorReports", row.id)))
-  const reports = await Promise.all(reportDetails.map(async row => ({ ...mapReport(row, measurements, reviews), evidence: await evidence("indicatorReports", row.id) })))
-  const history = [...sheetDetails, ...measurementDetails, ...reviewDetails, ...reportDetails].flatMap(row => rows(row.history).map(h => ({ at: str(h.createdAt), event: str(h.event), details: JSON.stringify(h.snapshot ?? {}) }))).sort((a, b) => a.at.localeCompare(b.at))
+  const reports = await Promise.all(reportDetails.map(async row => ({ ...mapReport(row, measurements, reviews, remoteDefinitions), evidence: await evidence("indicatorReports", row.id) })))
+  const protocolEvidence = protocol.id ? await evidence("indicatorProtocols", protocol.id) : []
+  const history = [protocol, ...sheetDetails, ...measurementDetails, ...reviewDetails, ...reportDetails].flatMap(row => rows(row.history).map(h => ({ at: str(h.createdAt), event: str(h.event), details: JSON.stringify(h.snapshot ?? {}) }))).sort((a, b) => a.at.localeCompare(b.at))
   const state: IndicatorsState = {
     ...emptyApiIndicators(), protocol: decodeProtocol(protocol.measurementProtocol), level: (protocol.level || "Básico") as Level,
     rateConstant: protocol.id ? Number(protocol.rateConstant) : 5000000, costMethod: protocol.costMethod === "PRODUCT" ? "PRODUCT" : "SUM",
-    sheets, measurements, reviews, reports, history,
+    protocolEvidence, sheets, measurements, reviews, reports, history,
   }
-  return { state, definitions: remoteDefinitions, protocolVersion: protocol.id ? Number(protocol.version) : undefined }
+  return { state, definitions: remoteDefinitions, protocolId: protocol.id, protocolVersion: protocol.id ? Number(protocol.version) : undefined }
 }
 export async function indicatorCatalogs(empty: Catalogs) {
   const permitted = async (url: string) => {
@@ -170,9 +190,24 @@ export async function saveApiProtocol(state: Pick<IndicatorsState, "level" | "ra
   })
 }
 export async function uploadIndicatorEvidence(scope: "protocol" | "measurement" | "review" | "report", id: string, file: File, purpose?: string) {
-  if (scope === "protocol") throw new Error("El backend aún no dispone de carga documental para el protocolo de indicadores")
-  const resource = scope === "measurement" ? "indicatorMeasurements" : scope === "review" ? "indicatorReviews" : "indicatorReports"
+  if (!id) throw new Error("Guarda primero el protocolo antes de cargar su evidencia")
+  const resource = scope === "protocol" ? "indicatorProtocols" : scope === "measurement" ? "indicatorMeasurements" : scope === "review" ? "indicatorReviews" : "indicatorReports"
   await uploadPesvDocument(resource, id, file, purpose ? `SafeCloud:purpose:${purpose}` : "")
+}
+export async function presentApiAnnual(id: string, entry: { date: string; reference: string; authority: string }) {
+  let current = await getPesv<Row>("indicatorReports", id)
+  if (rows(current.presentations).length) throw new Error("El reporte ya tiene una presentación registrada")
+  const version = () => {
+    const value = Number(current.version)
+    if (!Number.isInteger(value) || value < 1) throw new Error("El backend no devolvió la versión del reporte; actualiza antes de presentarlo")
+    return value
+  }
+  if (current.status === "DRAFT") {
+    await savePesv("indicatorReports", { status: "CLOSED", version: version() }, id)
+    current = await getPesv<Row>("indicatorReports", id)
+  }
+  if (current.status !== "CLOSED") throw new Error("El reporte debe estar cerrado antes de registrar su presentación")
+  return pesvRequest(`${pesvPath("indicatorReports", id)}/presentations`, "POST", { date: entry.date, title: entry.reference, audience: entry.authority, observations: `Radicación ${entry.reference} ante ${entry.authority}`, version: version() })
 }
 export type IndicatorSources = {
   records: Partial<Record<PesvModule, RecordItem[]>>

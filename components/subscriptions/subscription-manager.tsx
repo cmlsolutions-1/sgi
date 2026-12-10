@@ -1,57 +1,120 @@
 "use client"
 
-import { useState, type FormEvent } from "react"
-import { Building2, Link2, Pencil, RotateCcw, Save, WalletCards } from "lucide-react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
+import { History, Pencil, Plus, RefreshCw, Save, WalletCards } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { useSubscriptionDemo } from "@/hooks/useSubscriptionDemo"
-import { consumption, formatStorage, GB, planIds, plans, subscriptionWarnings, validateSubscription, type PlanId, type Subscription } from "@/lib/subscriptions/model"
+import { useAuthStore } from "@/store/auth.store"
+import { commercialPayload, formatCalculatedAt, formatStorage, planIds, storageGBInput, type CommercialDraft, type Plan, type PlanId, type Subscription, type SubscriptionCompany, type SubscriptionHistory } from "@/lib/subscriptions/model"
+import { createSubscription, getSubscription, listSubscriptionCompanies, listSubscriptionHistory, listSubscriptionPlans, listSubscriptions, updateSubscription, updateSubscriptionCompanyPlan } from "@/services/subscriptionService"
+import { getCompanyAdmin } from "@/services/userService"
 import { StorageConsumption } from "./consumption"
 
 const selectClass = "h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
+type Editor = CommercialDraft & { id?: string; version?: number; ownerUserId: string; ownerName?: string }
 export function SubscriptionManager({ company }: { company: { id: string; name: string } | null }) {
-  const { data, ready, error, update, reset } = useSubscriptionDemo()
-  const [selected, setSelected] = useState("demo-client-1")
-  const [slot, setSlot] = useState("")
-  const [draft, setDraft] = useState<Subscription | null>(null)
-  const [resetOpen, setResetOpen] = useState(false)
-  const subscription = data.subscriptions.find(item => item.id === selected) ?? data.subscriptions[0]
-  if (!ready) return <p className="py-4 text-sm text-muted-foreground">Cargando suscripciones de demostración...</p>
-  const usage = consumption(subscription), warnings = subscriptionWarnings(subscription)
-  const binding = company && data.bindings[company.id]
-  const chosenSlot = subscription.companies.some(item => item.id === slot) ? slot : subscription.companies[0]?.id ?? ""
-  function save(event: FormEvent) {
+  const token = useAuthStore(s => s.accessToken)
+  const [index, setIndex] = useState<{ token: string | null; items: Subscription[]; plans: Plan[]; error?: string }>({ token: null, items: [], plans: [] })
+  const [selected, setSelected] = useState("")
+  const [details, setDetails] = useState<{ id: string; token: string | null; subscription: Subscription; companies: SubscriptionCompany[]; history: SubscriptionHistory[]; historyError?: string } | null>(null)
+  const [detailError, setDetailError] = useState("")
+  const [draft, setDraft] = useState<Editor | null>(null)
+  const [planDraft, setPlanDraft] = useState<{ company: SubscriptionCompany; planCode: PlanId | null; subscriptionId: string } | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [loadingOwner, setLoadingOwner] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const listRequest = useRef(0), detailRequest = useRef(0)
+  const loadIndex = useCallback(async () => {
+    const request = ++listRequest.current
+    try {
+      const plans = await listSubscriptionPlans()
+      const items = await listSubscriptions()
+      if (request !== listRequest.current || token !== useAuthStore.getState().accessToken) return
+      setIndex({ token, items, plans }); setSelected(current => items.some(s => s.id === current) ? current : items[0]?.id ?? "")
+    } catch (error) {
+      if (request === listRequest.current) setIndex({ token, items: [], plans: [], error: error instanceof Error ? error.message : "No se pudieron consultar las suscripciones" })
+    }
+  }, [token])
+  const loadDetail = useCallback(async (id: string) => {
+    const request = ++detailRequest.current
+    setDetailError("")
+    try {
+      const subscription = await getSubscription(id)
+      const companies = await listSubscriptionCompanies(id)
+      let history: SubscriptionHistory[] = [], historyError: string | undefined
+      try { history = await listSubscriptionHistory(id) } catch (error) { historyError = error instanceof Error ? error.message : "No se pudo consultar el historial" }
+      if (request === detailRequest.current && token === useAuthStore.getState().accessToken) setDetails({ id, token, subscription, companies, history, historyError })
+    } catch (error) {
+      if (request === detailRequest.current) { setDetails(null); setDetailError(error instanceof Error ? error.message : "No se pudo consultar la suscripción") }
+    }
+  }, [token])
+  useEffect(() => { void loadIndex(); return () => { listRequest.current++; detailRequest.current++ } }, [loadIndex])
+  useEffect(() => { setDraft(null); setPlanDraft(null); setDetails(null); setHistoryOpen(false); setDetailError(""); if (selected) void loadDetail(selected); return () => { detailRequest.current++ } }, [selected, loadDetail])
+  const currentIndex = index.token === token ? index : null
+  const current = details?.token === token && details.id === selected ? details : null
+  const subscription = current?.subscription
+  async function refresh() {
+    setRefreshing(true)
+    try { await loadIndex(); if (selected) await loadDetail(selected) } finally { setRefreshing(false) }
+  }
+  async function afterSave(id: string) {
+    setDetails(null)
+    await loadIndex(); setSelected(id); await loadDetail(id)
+  }
+  async function save(event: FormEvent) {
     event.preventDefault()
-    if (!draft) return
-    const invalid = validateSubscription(draft)
-    if (invalid) { toast.error(invalid); return }
-    try { update(current => ({ ...current, subscriptions: current.subscriptions.map(item => item.id === draft.id ? draft : item) })); setDraft(null); toast.success("Suscripción de demostración actualizada") }
-    catch { toast.error("No se pudo guardar el prototipo en este navegador") }
+    if (!draft || busy) return
+    let payload: ReturnType<typeof commercialPayload>
+    try { payload = commercialPayload(draft) } catch (error) { toast.error((error as Error).message); return }
+    setBusy(true)
+    try {
+      const result = draft.id
+        ? await updateSubscription(draft.id, { ...payload, version: draft.version! })
+        : await createSubscription({ ...payload, ownerUserId: draft.ownerUserId.trim() })
+      setDraft(null); toast.success("Información comercial guardada"); await afterSave(result.id)
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo guardar la suscripción") }
+    finally { setBusy(false) }
   }
-  function associate() {
-    if (!company || !chosenSlot) return
-    try { update(current => {
-      const duplicate = Object.entries(current.bindings).find(([id, item]) => id !== company.id && item.subscriptionId === subscription.id && item.companyId === chosenSlot)
-      if (duplicate) throw new Error("Esta empresa de ejemplo ya está asociada a otra empresa. Selecciona otra.")
-      return { ...current, bindings: { ...current.bindings, [company.id]: { subscriptionId: subscription.id, companyId: chosenSlot } } }
-    }); toast.success("Vista de prueba asociada para Ajustes") } catch (e) { toast.error((e as Error).message) }
+  async function savePlan(event: FormEvent) {
+    event.preventDefault()
+    if (!planDraft || busy) return
+    setBusy(true)
+    try {
+      await updateSubscriptionCompanyPlan(planDraft.subscriptionId, planDraft.company, planDraft.planCode)
+      const id = planDraft.subscriptionId; setPlanDraft(null); toast.success("Plan informativo actualizado"); await afterSave(id)
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo asignar el plan") }
+    finally { setBusy(false) }
   }
+  async function chooseCompanyAdmin() {
+    if (!company) return
+    setLoadingOwner(true)
+    try {
+      const admin = await getCompanyAdmin(company.id)
+      setDraft(current => current && !current.id ? { ...current, ownerUserId: admin.id, ownerName: `${admin.name} · ${admin.email}` } : current)
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo consultar el administrador") }
+    finally { setLoadingOwner(false) }
+  }
+  const planName = (code: PlanId) => currentIndex?.plans.find(p => p.code === code)?.name ?? code
   return <section aria-labelledby="subscription-manager-title" className="mb-8 min-w-0 space-y-5 border-y border-border py-5">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-3"><h2 id="subscription-manager-title" className="flex items-center gap-2 text-lg font-semibold"><WalletCards className="h-5 w-5 text-blue-600" />Suscripciones y consumo</h2><Badge variant="outline">Prototipo · datos simulados</Badge></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setResetOpen(true)} title="Restablecer datos de demostración"><RotateCcw className="mr-2 h-4 w-4" />Restablecer demo</Button><Button size="sm" disabled={!!error} onClick={() => setDraft(structuredClone(subscription))}><Pencil className="mr-2 h-4 w-4" />Editar suscripción</Button></div></div>
-    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : <>
-      <div className="grid gap-6 lg:grid-cols-2"><div className="space-y-4"><div className="space-y-2"><Label htmlFor="subscription-client">Cliente / suscripción</Label><select id="subscription-client" className={selectClass} value={subscription.id} onChange={e => { setSelected(e.target.value); setSlot("") }}>{data.subscriptions.map(item => <option key={item.id} value={item.id}>{item.ownerName} · {item.email}</option>)}</select></div><p className="break-all text-xs text-muted-foreground">Usuario titular: {subscription.ownerId}</p><div className="flex flex-wrap gap-x-6 gap-y-2 text-sm"><span>Empresas contratadas: <strong>{usage.contractedCompanies}</strong></span><span>Registradas: <strong>{subscription.companies.length}</strong></span></div><div className="flex flex-wrap gap-2">{planIds.map(id => <Badge key={id} variant="secondary">{plans[id].name}: {subscription.quantities[id]} · {plans[id].employees} empleados/empresa</Badge>)}</div></div><StorageConsumption subscription={subscription} /></div>
-      {warnings.length > 0 && <ul role="status" className="space-y-1 border-l-2 border-amber-500 pl-3 text-sm text-amber-800">{warnings.map(message => <li key={message}>{message}</li>)}</ul>}
-      <div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Consumo simulado por empresa de la suscripción</caption><thead className="border-y bg-secondary text-xs text-muted-foreground"><tr>{["Empresa", "Plan / estándares", "Empleados activos", "Inactivos", "Almacenamiento"].map(label => <th key={label} className="whitespace-nowrap px-3 py-2 font-medium">{label}</th>)}</tr></thead><tbody>{subscription.companies.map(item => { const plan = item.plan && plans[item.plan]; return <tr key={item.id} className="border-b"><td className="min-w-44 px-3 py-3 font-medium">{item.name}</td><td className="whitespace-nowrap px-3 py-3">{plan ? `${plan.name} · ${plan.standards}` : "Sin plan asociado"}</td><td className={`px-3 py-3 font-semibold ${plan && item.activeEmployees > plan.employees ? "text-red-700" : "text-green-700"}`}>{item.activeEmployees}{plan && ` / ${plan.employees}`}</td><td className="px-3 py-3 text-muted-foreground">{item.inactiveEmployees}</td><td className="whitespace-nowrap px-3 py-3">{formatStorage(item.usedBytes)}</td></tr> })}</tbody></table></div>
-      {company && <div className="flex flex-wrap items-end gap-3 border-t pt-4"><div className="min-w-0 flex-1 basis-64 space-y-2"><Label htmlFor="subscription-demo-slot" className="flex items-center gap-2"><Building2 className="h-4 w-4" />Vista de prueba para {company.name}</Label><select id="subscription-demo-slot" className={selectClass} value={chosenSlot} onChange={e => setSlot(e.target.value)}>{subscription.companies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div><Button variant="outline" onClick={associate}><Link2 className="mr-2 h-4 w-4" />Asociar vista de prueba</Button>{binding && <Button variant="ghost" onClick={() => { try { update(current => { const bindings = { ...current.bindings }; delete bindings[company.id]; return { ...current, bindings } }) } catch { toast.error("No se pudo retirar la asociación de prueba") } }}>Retirar asociación</Button>}</div>}
-      {binding && <p className="text-sm text-muted-foreground">Asociación de prueba actual: {data.subscriptions.find(item => item.id === binding.subscriptionId)?.ownerName} / {data.subscriptions.find(item => item.id === binding.subscriptionId)?.companies.find(item => item.id === binding.companyId)?.name}.</p>}
-      <p className="text-xs text-muted-foreground">Registro informativo de demostración. No modifica empresas, módulos, permisos ni límites operativos.</p>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="subscription-manager-title" className="flex items-center gap-2 text-lg font-semibold"><WalletCards className="h-5 w-5 text-blue-600" />Suscripciones y consumo</h2><div className="flex flex-wrap gap-2"><Button variant="outline" size="icon" title="Actualizar suscripciones" aria-label="Actualizar suscripciones" disabled={refreshing || busy} onClick={() => void refresh()}><RefreshCw className="h-4 w-4" /></Button><Button variant="outline" size="sm" disabled={!subscription || busy} onClick={() => setHistoryOpen(true)}><History className="mr-2 h-4 w-4" />Historial</Button><Button size="sm" variant="outline" disabled={!subscription || busy} onClick={() => subscription && setDraft({ id: subscription.id, version: subscription.version, ownerUserId: subscription.owner.id, ownerName: `${subscription.owner.name} · ${subscription.owner.email}`, quantities: { ...subscription.quantities }, extraStorageGB: storageGBInput(subscription.extraStorageBytes) })}><Pencil className="mr-2 h-4 w-4" />Editar suscripción</Button><Button size="sm" disabled={!currentIndex || !!currentIndex.error || busy} onClick={() => setDraft({ ownerUserId: "", quantities: { PLAN_1: 0, PLAN_2: 0, PLAN_3: 0 }, extraStorageGB: "0" })}><Plus className="mr-2 h-4 w-4" />Registrar suscripción</Button></div></div>
+    {!currentIndex && <p className="text-sm text-muted-foreground">Consultando suscripciones...</p>}
+    {currentIndex?.error && <p role="alert" className="text-sm text-destructive">{currentIndex.error}</p>}
+    {currentIndex && !currentIndex.error && <><div className="space-y-2"><Label htmlFor="subscription-client">Cliente / suscripción</Label><select id="subscription-client" className={selectClass} disabled={!currentIndex.items.length || busy} value={selected} onChange={e => setSelected(e.target.value)}>{!currentIndex.items.length && <option value="">Sin suscripciones registradas</option>}{currentIndex.items.map(item => <option key={item.id} value={item.id}>{item.owner.name} · {item.owner.email}</option>)}</select></div>
+      {detailError && <p role="alert" className="text-sm text-destructive">{detailError}</p>}
+      {selected && !current && !detailError && <p className="text-sm text-muted-foreground">Consultando empresas y consumo...</p>}
+      {subscription && current && <><div className="grid gap-6 lg:grid-cols-2"><div className="space-y-4"><p className="break-all text-xs text-muted-foreground">Usuario titular: {subscription.owner.id}</p><div className="flex flex-wrap gap-x-6 gap-y-2 text-sm"><span>Empresas contratadas: <strong>{subscription.summary.contractedCompanies}</strong></span><span>Registradas: <strong>{subscription.summary.registeredCompanies}</strong></span></div><div className="flex flex-wrap gap-2">{currentIndex.plans.map(plan => <Badge key={plan.code} variant="secondary">{plan.name}: {subscription.quantities[plan.code]} · {plan.employeeLimit} empleados/empresa</Badge>)}</div></div><StorageConsumption usage={subscription.summary} /></div>
+        {subscription.warnings.length > 0 && <ul role="status" className="space-y-1 border-l-2 border-amber-500 pl-3 text-sm text-amber-800">{subscription.warnings.map((warning, i) => <li key={`${warning.code}-${i}`}>{warning.message}</li>)}</ul>}
+        <div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Consumo por empresa de la suscripción</caption><thead className="border-y bg-secondary text-xs text-muted-foreground"><tr>{["Empresa", "Plan / estándares", "Empleados activos", "Inactivos", "Almacenamiento", ""].map((label, i) => <th key={i} className="whitespace-nowrap px-3 py-2 font-medium">{label}</th>)}</tr></thead><tbody>{current.companies.map(item => <tr key={item.companyId} className="border-b"><td className="min-w-44 px-3 py-3 font-medium">{item.name}<p className="text-xs font-normal text-muted-foreground">{item.status === "ACTIVE" ? "Activa" : "Inactiva"}</p></td><td className="whitespace-nowrap px-3 py-3">{item.planCode ? `${planName(item.planCode)} · ${item.standards ?? "—"}` : "Sin plan asociado"}</td><td className={`px-3 py-3 font-semibold ${item.employeeExcess > 0 ? "text-red-700" : "text-green-700"}`}>{item.activeEmployees}{item.employeeLimit !== null && ` / ${item.employeeLimit}`}</td><td className="px-3 py-3 text-muted-foreground">{item.inactiveEmployees}</td><td className="whitespace-nowrap px-3 py-3">{formatStorage(item.usedBytes)}</td><td className="px-3 py-3"><Button variant="ghost" size="icon" aria-label={`Asignar plan a ${item.name}`} title="Asignar plan" disabled={busy} onClick={() => setPlanDraft({ company: item, planCode: item.planCode, subscriptionId: subscription.id })}><Pencil className="h-4 w-4" /></Button></td></tr>)}</tbody></table>{!current.companies.length && <p className="py-5 text-center text-sm text-muted-foreground">No hay empresas vinculadas a este titular.</p>}</div>
+      </>}
+      <p className="text-xs text-muted-foreground">Límites informativos. No modifican empresas, módulos, permisos ni bloquean operaciones.</p>
     </>}
-    <Dialog open={!!draft} onOpenChange={open => !open && setDraft(null)}><DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-4xl"><DialogHeader className="shrink-0 pr-6"><DialogTitle>Editar suscripción de demostración</DialogTitle><DialogDescription>Datos simulados del contrato y consumo. Sin efecto sobre empresas reales.</DialogDescription></DialogHeader>{draft && <form onSubmit={save} className="flex min-h-0 flex-1 flex-col gap-4"><div className="min-h-0 space-y-5 overflow-y-auto px-1 pb-2"><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="subscriber-name">Cliente</Label><Input id="subscriber-name" required value={draft.ownerName} onChange={e => setDraft({ ...draft, ownerName: e.target.value })} /></div><div className="space-y-2"><Label htmlFor="subscriber-email">Correo del titular</Label><Input id="subscriber-email" type="email" required value={draft.email} onChange={e => setDraft({ ...draft, email: e.target.value })} /></div></div><fieldset><legend className="mb-3 text-sm font-semibold">Cantidades contratadas</legend><div className="grid gap-3 sm:grid-cols-4">{planIds.map(id => <div key={id} className="space-y-2"><Label htmlFor={`quantity-${id}`}>{plans[id].name}</Label><Input id={`quantity-${id}`} type="number" min={0} step={1} required value={Number.isNaN(draft.quantities[id]) ? "" : draft.quantities[id]} onChange={e => setDraft({ ...draft, quantities: { ...draft.quantities, [id]: e.target.value === "" ? NaN : Number(e.target.value) } })} /></div>)}<div className="space-y-2"><Label htmlFor="extra-storage">Adicional (GB)</Label><Input id="extra-storage" type="number" min={0} step="0.01" required value={Number.isNaN(draft.extraStorageGB) ? "" : draft.extraStorageGB} onChange={e => setDraft({ ...draft, extraStorageGB: e.target.value === "" ? NaN : Number(e.target.value) })} /></div></div></fieldset>
-      <fieldset><legend className="mb-3 text-sm font-semibold">Consumo simulado por empresa</legend><div className="space-y-4">{draft.companies.map((item, index) => { const change = (patch: Partial<typeof item>) => setDraft({ ...draft, companies: draft.companies.map((current, i) => i === index ? { ...current, ...patch } : current) }); return <div key={item.id} className="border-t pt-3"><h4 className="mb-3 text-sm font-medium">{item.name}</h4><div className="grid grid-cols-2 gap-3 sm:grid-cols-4"><div className="space-y-2"><Label htmlFor={`plan-${item.id}`}>Plan</Label><select id={`plan-${item.id}`} className={selectClass} value={item.plan ?? ""} onChange={e => change({ plan: e.target.value ? e.target.value as PlanId : null })}><option value="">Sin asociar</option>{planIds.map(id => <option key={id} value={id}>{plans[id].name}</option>)}</select></div>{(["activeEmployees", "inactiveEmployees", "usedBytes"] as const).map(field => <div key={field} className="space-y-2"><Label htmlFor={`${field}-${item.id}`}>{field === "activeEmployees" ? "Activos" : field === "inactiveEmployees" ? "Inactivos" : "Uso (GB)"}</Label><Input id={`${field}-${item.id}`} type="number" min={0} step={field === "usedBytes" ? "0.01" : 1} required value={Number.isNaN(item[field]) ? "" : field === "usedBytes" ? item[field] / GB : item[field]} onChange={e => change({ [field]: e.target.value === "" ? NaN : field === "usedBytes" ? Math.round(Number(e.target.value) * GB) : Number(e.target.value) })} /></div>)}</div></div> })}</div></fieldset></div><DialogFooter className="shrink-0 border-t pt-3"><Button type="button" variant="outline" onClick={() => setDraft(null)}>Cancelar</Button><Button type="submit"><Save className="mr-2 h-4 w-4" />Guardar demostración</Button></DialogFooter></form>}</DialogContent></Dialog>
-    <Dialog open={resetOpen} onOpenChange={setResetOpen}><DialogContent><DialogHeader><DialogTitle>Restablecer demostración</DialogTitle><DialogDescription>Se eliminarán los cambios, asociaciones y avisos leídos de este prototipo en este navegador. No se modificará información real.</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={() => setResetOpen(false)}>Cancelar</Button><Button onClick={() => { try { reset(); setResetOpen(false); toast.success("Demostración restablecida") } catch { toast.error("No se pudo restablecer la demostración") } }}>Restablecer demo</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!draft} onOpenChange={open => !busy && !open && setDraft(null)}><DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-3xl"><DialogHeader className="shrink-0 pr-6"><DialogTitle>{draft?.id ? "Editar suscripción" : "Registrar suscripción"}</DialogTitle><DialogDescription>Información comercial del titular. Los empleados y el consumo se calculan desde los registros de la empresa.</DialogDescription></DialogHeader>{draft && <form onSubmit={save} className="flex min-h-0 flex-1 flex-col gap-4"><div className="min-h-0 space-y-5 overflow-y-auto px-1 pb-2"><div className="space-y-2"><Label htmlFor="subscription-owner">Usuario titular</Label><Input id="subscription-owner" required readOnly={!!draft.id} value={draft.ownerUserId} placeholder="ID del usuario titular" onChange={e => setDraft({ ...draft, ownerUserId: e.target.value, ownerName: undefined })} /><p className="break-words text-sm text-muted-foreground">{draft.ownerName}</p>{!draft.id && company && <Button variant="outline" type="button" disabled={loadingOwner} className="h-auto whitespace-normal text-left" onClick={() => void chooseCompanyAdmin()}>Usar administrador de {company.name} como titular</Button>}</div><fieldset disabled={busy}><legend className="mb-3 text-sm font-semibold">Cantidades contratadas</legend><div className="grid gap-3 sm:grid-cols-4">{planIds.map(id => <div key={id} className="space-y-2"><Label htmlFor={`quantity-${id}`}>{planName(id)}</Label><Input id={`quantity-${id}`} type="number" min={0} step={1} required value={Number.isNaN(draft.quantities[id]) ? "" : draft.quantities[id]} onChange={e => setDraft({ ...draft, quantities: { ...draft.quantities, [id]: e.target.value === "" ? NaN : Number(e.target.value) } })} /></div>)}<div className="space-y-2"><Label htmlFor="extra-storage">Adicional (GB)</Label><Input id="extra-storage" type="number" min={0} step="any" required value={draft.extraStorageGB} onChange={e => setDraft({ ...draft, extraStorageGB: e.target.value })} /></div></div></fieldset></div><DialogFooter className="shrink-0 border-t pt-3"><Button type="button" variant="outline" disabled={busy} onClick={() => setDraft(null)}>Cancelar</Button><Button type="submit" disabled={busy || loadingOwner}><Save className="mr-2 h-4 w-4" />{busy ? "Guardando..." : "Guardar suscripción"}</Button></DialogFooter></form>}</DialogContent></Dialog>
+    <Dialog open={!!planDraft} onOpenChange={open => !busy && !open && setPlanDraft(null)}><DialogContent><DialogHeader><DialogTitle>Plan de la empresa</DialogTitle><DialogDescription>{planDraft?.company.name}</DialogDescription></DialogHeader>{planDraft && <form onSubmit={savePlan} className="space-y-4"><Label htmlFor="company-plan">Plan informativo</Label><select id="company-plan" className={selectClass} value={planDraft.planCode ?? ""} disabled={busy} onChange={e => setPlanDraft({ ...planDraft, planCode: e.target.value ? e.target.value as PlanId : null })}><option value="">Sin plan asociado</option>{currentIndex?.plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name} · {plan.employeeLimit} empleados</option>)}</select><DialogFooter><Button variant="outline" type="button" disabled={busy} onClick={() => setPlanDraft(null)}>Cancelar</Button><Button type="submit" disabled={busy}>Guardar plan</Button></DialogFooter></form>}</DialogContent></Dialog>
+    <Dialog open={historyOpen} onOpenChange={setHistoryOpen}><DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-3xl"><DialogHeader><DialogTitle>Historial comercial</DialogTitle><DialogDescription>{subscription?.owner.name}</DialogDescription></DialogHeader><div className="min-h-0 space-y-4 overflow-y-auto">{current?.historyError ? <p role="alert" className="text-sm text-destructive">{current.historyError}</p> : current?.history.map(entry => <article key={entry.id} className="space-y-2 border-b pb-3 text-sm"><p className="font-medium">{entry.event === "CREATED" ? "Registro de suscripción" : entry.event === "UPDATED" ? "Actualización comercial" : entry.event === "PLAN_ASSIGNED" ? "Asignación de plan" : entry.event}</p><p className="text-xs text-muted-foreground">{formatCalculatedAt(entry.createdAt)} · Usuario: {entry.actorId}</p><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="font-medium">Anterior</dt><dd className="break-words whitespace-pre-wrap text-xs">{JSON.stringify(entry.previousValue, null, 2) ?? "Sin valor previo"}</dd></div><div><dt className="font-medium">Actual</dt><dd className="break-words whitespace-pre-wrap text-xs">{JSON.stringify(entry.newValue, null, 2)}</dd></div></dl></article>)}{!current?.history.length && !current?.historyError && <p className="text-sm text-muted-foreground">Sin cambios registrados.</p>}</div></DialogContent></Dialog>
   </section>
 }

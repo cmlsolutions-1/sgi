@@ -37,7 +37,7 @@ export type Measurement = { remoteVersion?: number; id: string; indicatorId: str
 export type CsvReview = { id: string; year: string; quarter: string; date: string; reviewerIds: string[]; reviewerNames: string[]; conclusion: string; decisions: string; measurements: Measurement[]; evidence: Evidence[]; createdAt: string }
 export type ReportRow = { id: string; label: string; category: string; count: number }
 export type StepResult = { step: number; status: "Sin evaluar" | "Cumple" | "No cumple" | "No aplica"; observations: string }
-export type AnnualReport = { remoteVersion?: number; id: string; values: Values; fleet: ReportRow[]; actors: ReportRow[]; contractors: ReportRow[]; fines: ReportRow[]; steps: StepResult[]; measurements: Measurement[]; reviews: CsvReview[]; objectives: RecordItem[]; nextObjectives: RecordItem[]; programs: RecordItem[]; nextPrograms: RecordItem[]; evidence: Evidence[]; createdAt: string; presentations: { date: string; authority: string; reference: string; at: string }[] }
+export type AnnualReport = { reportVersion?: number; remoteStatus?: string; sourceMissing?: string[]; remoteVersion?: number; id: string; values: Values; fleet: ReportRow[]; actors: ReportRow[]; contractors: ReportRow[]; fines: ReportRow[]; steps: StepResult[]; measurements: Measurement[]; reviews: CsvReview[]; objectives: RecordItem[]; nextObjectives: RecordItem[]; programs: RecordItem[]; nextPrograms: RecordItem[]; evidence: Evidence[]; createdAt: string; presentations: { date: string; authority: string; reference: string; at: string }[] }
 export type IndicatorsState = {
   protocol: Values; protocolEvidence: Evidence[]; level: Level; rateConstant: number; costMethod: "SUM" | "PRODUCT"
   sheets: IndicatorSheet[]; measurements: Measurement[]; reviews: CsvReview[]; reports: AnnualReport[]
@@ -178,6 +178,7 @@ export function sourceSuggestion(definition: IndicatorDefinition, year: string, 
 export const stepNames = pesvSteps
 export function reportWarnings(report: AnnualReport, level: Level, today = dateToday()) {
   const warnings: string[] = []
+  if (report.sourceMissing?.length) warnings.push(`El servidor identifica ${report.sourceMissing.length} fuentes o cortes pendientes en la versión guardada. Genera una versión actualizada después de completarlos.`)
   if (`${text(report.values.year)}-12-31` > today) warnings.push("El año reportado no ha terminado.")
   if (!report.fleet.length || !report.actors.length || !report.contractors.length || !report.fines.length) warnings.push("Completa los inventarios; registra una fila con cantidad cero cuando no existan casos.")
   if (report.steps.some(s => s.status === "Sin evaluar" || !s.observations.trim())) warnings.push("Completa el resumen de auditoría de los 24 pasos y sus observaciones.")

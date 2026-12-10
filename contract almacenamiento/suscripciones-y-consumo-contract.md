@@ -6,7 +6,7 @@ Contrato funcional y técnico para backend. Versión 1.0, 25 de noviembre de 202
 
 Implementar información comercial y consumo real para el panel de Super Usuario Empresarial y para Ajustes de cada empresa.
 
-Actualmente existe un prototipo frontend con datos simulados y persistencia local. **Todas las rutas y propiedades nuevas de este documento son propuestas para implementar**, no endpoints ya confirmados. Backend debe publicar su contrato definitivo antes de conectar el frontend.
+El contrato se entregó originalmente como propuesta el 25 de noviembre. Integración frontend revisada el **9 de diciembre de 2026**: las rutas de las secciones 6 y 7 ya existen en el código backend y en Swagger local. Se retiraron los datos de demostración y su persistencia local; el estado, contadores, catálogo, historial y alertas se consultan mediante API. Los puntos de validación operativa pendientes están en la sección 13.
 
 ### Reglas acordadas con producto
 
@@ -341,7 +341,8 @@ Elementos mock a retirar al integrar:
 Archivos frontend de referencia:
 
 - `lib/subscriptions/model.ts`.
-- `hooks/useSubscriptionDemo.ts`.
+- `hooks/useSubscriptionConsumption.ts` (sustituye al hook de demostración eliminado).
+- `services/subscriptionService.ts`.
 - `components/subscriptions/subscription-manager.tsx`.
 - `components/subscriptions/consumption.tsx`.
 - `components/manager/super-admin/SuperAdminDashboard.tsx`.
@@ -381,3 +382,33 @@ Archivos frontend de referencia:
 5. Pruebas de aislamiento, concurrencia, conteo, retención y funcionamiento informativo sin bloqueos.
 
 Si alguna ruta o representación necesita variar por arquitectura, comunicarla antes de implementar el adaptador frontend. Se mantienen las reglas funcionales acordadas en la sección 1.
+
+## 13. Resultado de integración y pendientes operativos (9 de diciembre de 2026)
+
+### Frontend conectado
+
+- Superadministrador: catálogo remoto, listado completo paginado, alta de suscripción para usuario existente, edición comercial con `version`, empresas, asignación/retirada de plan con `assignmentVersion` e historial.
+- El titular puede elegirse explícitamente a partir del administrador de la empresa seleccionada o indicarse mediante su ID existente; no se infiere pertenencia comercial por coincidencia de correo.
+- Solo se editan cantidades contratadas, almacenamiento adicional y plan informativo. Empleados, uso, nombre y correo del titular no son contadores editables.
+- Ajustes: `/api/subscriptions/me/consumption`, empleados de la empresa actual y almacenamiento compartido que devuelve el servidor. Estados sin suscripción/plan, cero capacidad, conciliación/error y lectura anterior identificada, sin datos de ejemplo.
+- Actualización al entrar, recuperar foco y cada minuto; se descartan respuestas de otra sesión/empresa. Las lecturas no se guardan en localStorage ni tienen fallback al prototipo antiguo.
+- Alertas `STORAGE_USAGE_WARNING`, `STORAGE_CAPACITY_REACHED` y referencia `SUBSCRIPTION` integradas en la campanita; destino Ajustes. Marcar leído usa el PATCH existente de notificaciones, no una marca local.
+- Conversión decimal GB/bytes exacta en el formulario, con enteros seguros. La UI muestra el resumen calculado por backend, no reconstruye el consumo sumando páginas.
+- No se modificaron las reglas de creación/acceso a empresas, módulos ni operaciones por exceso de cuota. No se realizaron cambios en el backend ni altas reales durante las pruebas.
+
+### Pendientes para confirmar/corregir en backend
+
+1. **Pertenencia de todas las empresas al grupo.** La agrupación consulta `Company.commercialOwnerUserId`. La migración revisada crea el campo, pero no hace backfill de empresas anteriores. `SubscriptionService.create` solo vincula la empresa principal del usuario titular. Crear una empresa admite un titular opcional, pero no se encontró una inferencia automática segura ni un endpoint de esta entrega para incorporar las empresas antiguas restantes. Backend debe definir y ejecutar el backfill desde la titularidad comercial real, y garantizar la vinculación de nuevas empresas sin alterar permisos. El frontend no debe reemplazar esta relación por asociaciones locales, igualdad de correos o asignación arbitraria de plan. Hasta resolverlo, la bolsa solo incluye las empresas realmente vinculadas por backend.
+2. **Cobertura del consumo.** El cálculo revisado suma `DocumentEntity` confirmado, incluyendo borrados lógicos, agrupado por `storageKey`. Confirmar que todos los archivos históricos, módulos y derivados persistidos estén representados allí y que se hayan conciliado con el storage. Una lectura `READY` de la tabla no acredita por sí sola la cobertura del inventario físico.
+3. **Borrado y consistencia.** El flujo general `removeByContext` elimina primero el registro de base y después el archivo físico. Si falla la eliminación física, el contador basado en registros puede dejar de contar un objeto todavía conservado. Confirmar/corregir compensación o reconciliación y documentar cómo se detecta este caso; no se corrigió desde frontend.
+4. **Estado del cálculo.** Las respuestas revisadas presentan `calculationStatus: READY`. Confirmar cómo se representa una conciliación en curso, una lectura inválida o un error real de inventario para no mostrar un cero/lectura parcial como definitivo. El frontend ya admite `RECONCILING` y `ERROR` con fecha y lectura previa claramente identificadas.
+5. **Despliegue y alertas.** Ejecutar migración, backfill y validaciones de agrupación/consumo antes de dar la información por completa en producción. El scheduler revisado evalúa alertas cada cinco minutos; las consultas del frontend no generan notificaciones por su cuenta.
+
+### Verificación realizada
+
+- Rutas confirmadas en Swagger local, sin escribir en la base real.
+- Pruebas unitarias de bytes exactos, payloads, concurrencia, paginación, aislamiento de empresa, datos inválidos y ausencia de fallback.
+- Pruebas de navegador con respuestas aisladas: alta, edición y recarga, asignación de plan, historial, consumo compartido y empleados individuales, lectura de alertas, falta de configuración, error de consulta y vista móvil.
+- La comprobación TypeScript global mantiene errores preexistentes en las exportaciones de páginas `JobsManager` y `WorkAreasManager`; no se desactivó la validación para ocultarlos.
+
+Esta sección documenta observaciones del código disponible, no certifica el inventario físico, la migración de datos ni el comportamiento del despliegue de producción.

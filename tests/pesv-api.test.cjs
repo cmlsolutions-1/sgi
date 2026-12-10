@@ -30,6 +30,7 @@ async function main() {
   const api = load('services/pesvService.ts')
   assert.equal(api.pesvResources.objectives, '/api/pesv/objectives/objectives')
   for (const [resource, url] of Object.entries(api.pesvResources)) {
+    if (resource === 'indicatorProtocols') continue // Singleton protocol uses GET/PUT; its document routes include the persisted ID.
     calls = []; respond = () => response({ id: 'server-id' })
     await api.savePesv(resource, { name: 'Nombre' })
     await api.savePesv(resource, { name: 'Actualizado' }, 'server-id')
@@ -196,7 +197,10 @@ async function main() {
   await indicatorApi.saveApiMeasurement({ ...measurementForApi, correctionReason: 'Corregir dato' }, [correctDefinition], measurementForApi)
   assert.ok(calls.at(-1).url.endsWith('/measurement-id/rectifications'))
   assert.equal(JSON.parse(calls.at(-1).body).version, 2)
-  await assert.rejects(() => indicatorApi.uploadIndicatorEvidence('protocol', 'id', file), /no dispone/)
+  await indicatorApi.uploadIndicatorEvidence('protocol', 'protocol-id', file)
+  assert.equal(calls.at(-1).url, '/api/pesv/indicators/protocol/protocol-id/documents')
+  assert.equal(calls.at(-1).body.get('type'), 'PESV_INDICATOR_EVIDENCE')
+  await assert.rejects(() => indicatorApi.uploadIndicatorEvidence('protocol', '', file), /Guarda primero/)
   await indicatorApi.uploadIndicatorEvidence('report', 'report-id', file, 'SIGNED')
   assert.equal(calls.at(-1).body.get('targetId'), null)
   assert.equal(calls.at(-1).body.get('description'), 'SafeCloud:purpose:SIGNED')
@@ -212,6 +216,8 @@ async function main() {
   }
   const actualIndicators = await indicatorApi.loadApiIndicators({ workActivities: [] })
   assert.equal(actualIndicators.state.protocol.name, 'Protocolo real')
+  assert.equal(actualIndicators.protocolId, 'protocol-id')
+  assert.equal(actualIndicators.state.protocolEvidence[0].name, 'acta.pdf')
   assert.equal(actualIndicators.state.measurements[0].result, 50)
   assert.equal(actualIndicators.state.measurements[0].sheet.baseline, '10', 'Historical snapshot is not overwritten by current sheet')
   assert.equal(actualIndicators.state.sheets[0].baseline, '20')
@@ -227,7 +233,47 @@ async function main() {
   assert.equal(annualDraft.measurements[0].numerator, 1, 'Draft snapshots do not change with loaded API state')
   const annualPayload = indicatorApi.annualReportPayload(annualDraft)
   assert.equal(annualPayload.year, 2026)
-  assert.equal(JSON.parse(annualPayload.rows.find(row => row.category === 'SNAPSHOT' && row.label === 'measurements').value)[0].sheet.baseline, '10')
+  assert.equal(annualPayload.status, 'DRAFT')
+  assert.ok(!annualPayload.rows.some(row => row.category === 'SNAPSHOT'), 'Native backend snapshots replace embedded measurement/review JSON for new reports')
+  assert.throws(() => indicatorApi.annualReportPayload({ ...annualDraft, steps: [{ step: 2, status: 'Sin evaluar', observations: '' }] }), /pasos 2/)
+  const capturedSheet = { ...rawSheet, baseline: '5', version: 2 }
+  const capturedMeasurement = { ...rawMeasurement, sourceDetails: 'Fuente histórica', links: { definition: correctDefinition, sheet: capturedSheet } }
+  const capturedReview = { id: 'review-old', year: 2026, quarter: 1, date: '2026-04-01', measurementIds: ['measurement-id'], reviewerIds: ['person'], conclusion: 'Conclusión histórica', decisions: 'Decisiones', links: { reviewers: [{ id: 'person', name: 'Revisor' }], measurements: [capturedMeasurement] } }
+  const capturedReport = { id: 'report-id', year: 2026, reportVersion: 7, version: 3, status: 'DRAFT', level: 'Básico', rows: annualPayload.rows, steps: [], sourceSnapshot: { capturedAt: '2026-04-01', completeness: { complete: false, missing: ['CSV_REVIEW:Q2'] }, measurements: [capturedMeasurement], reviews: [capturedReview], documents: [{ id: 'frozen-proof', referenceId: 'measurement-id', originalName: 'soporte-historico.pdf', mimeType: 'application/pdf', createdAt: '2026-04-01' }, { id: 'review-proof', referenceId: 'review-old', originalName: 'acta-historica.pdf' }] } }
+  const liveRespond = respond
+  respond = url => url.endsWith('/report-id') ? response(capturedReport) : url.includes('/annual-reports?') ? response({ items: [capturedReport], total: 1 }) : liveRespond(url)
+  const historicalReport = (await indicatorApi.loadApiIndicators({ workActivities: [] })).state.reports[0]
+  assert.equal(historicalReport.reportVersion, 7)
+  assert.equal(historicalReport.remoteStatus, 'DRAFT')
+  assert.equal(historicalReport.measurements[0].sheet.baseline, '5', 'Backend sheet snapshot wins over the current sheet and embedded legacy snapshot')
+  assert.equal(historicalReport.measurements[0].sourceDetails, 'Fuente histórica')
+  assert.equal(historicalReport.measurements[0].evidence[0].name, 'soporte-historico.pdf')
+  assert.equal(historicalReport.reviews[0].measurements[0].sheet.baseline, '5')
+  assert.equal(historicalReport.reviews[0].evidence[0].name, 'acta-historica.pdf')
+  assert.equal(historicalReport.sourceMissing[0], 'CSV_REVIEW:Q2')
+  respond = liveRespond
+  calls = []
+  let annualStatus = 'DRAFT', annualVersion = 5
+  respond = (url, options) => {
+    if (options.method === 'PUT') { const payload = JSON.parse(options.body); assert.equal(payload.version, 5); annualStatus = payload.status; annualVersion++; return response({ version: annualVersion }) }
+    if (options.method === 'POST') return response({ id: 'presentation-id' })
+    return response({ id: 'report-id', status: annualStatus, version: annualVersion, presentations: [] })
+  }
+  await indicatorApi.presentApiAnnual('report-id', { date: '2027-01-02', authority: 'Autoridad', reference: 'R-1' })
+  assert.deepEqual(calls.map(call => call.method), ['GET', 'PUT', 'GET', 'POST'])
+  assert.equal(JSON.parse(calls.at(-1).body).version, 6, 'Presentation uses the post-closure concurrency version')
+  calls = []; respond = () => response({ status: 'CLOSED', presentations: [{ id: 'already-presented' }] })
+  await assert.rejects(() => indicatorApi.presentApiAnnual('report-id', { date: '2027-01-02', authority: 'A', reference: 'R' }), /ya tiene/)
+  assert.equal(calls.length, 1)
+  calls = []; respond = () => response({ status: 'CLOSED', presentations: [] })
+  await assert.rejects(() => indicatorApi.presentApiAnnual('report-id', { date: '2027-01-02', authority: 'A', reference: 'R' }), /versión del reporte/)
+  assert.equal(calls.length, 1, 'Missing concurrency version must not trigger a write')
+  calls = []; respond = (url, options) => options.method === 'PUT'
+    ? Response.json({ ok: false, message: 'Faltan cortes por completar' }, { status: 422 })
+    : response({ status: 'DRAFT', version: 5, presentations: [] })
+  await assert.rejects(() => indicatorApi.presentApiAnnual('report-id', { date: '2027-01-02', authority: 'A', reference: 'R' }), /Faltan cortes/)
+  assert.deepEqual(calls.map(call => call.method), ['GET', 'PUT'], 'Failed closure must not create a presentation')
+  respond = liveRespond
   const beforeFailure = respond
   respond = () => { throw new Error('Backend unavailable') }
   await assert.rejects(() => indicatorApi.loadApiIndicators({ workActivities: [] }), /Backend unavailable/)

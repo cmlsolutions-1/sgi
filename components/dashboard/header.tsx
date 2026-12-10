@@ -8,6 +8,7 @@ import {
   CheckCheck,
   ChevronRight,
   GraduationCap,
+  HardDrive,
   Inbox,
   Loader2,
   LogOut,
@@ -53,16 +54,20 @@ const notificationTypeLabels: Record<NotificationType, string> = {
   TRAINING_CREATED: "Capacitación creada",
   TRAINING_REMINDER: "Recordatorio de capacitación",
   PREVENTIVE_MEASURE_REMINDER: "Medida de prevención",
+  STORAGE_USAGE_WARNING: "Almacenamiento próximo al límite",
+  STORAGE_CAPACITY_REACHED: "Capacidad de almacenamiento alcanzada",
 }
 
 const referenceTypeLabels: Record<NotificationReferenceType, string> = {
   TRAINING: "Capacitaciones",
   PREVENTIVE_MEASURE: "Medidas de prevención",
+  SUBSCRIPTION: "Plan y consumo",
 }
 
 const referenceRoutes: Record<NotificationReferenceType, string> = {
   TRAINING: "/dashboard/trainingPlan",
   PREVENTIVE_MEASURE: "/dashboard/preventiveMeasures",
+  SUBSCRIPTION: "/dashboard/settings",
 }
 
 function formatNotificationDate(value: string | null) {
@@ -81,6 +86,7 @@ function formatNotificationDate(value: string | null) {
 }
 
 function NotificationTypeIcon({ type }: { type: NotificationType }) {
+  if (type === "STORAGE_USAGE_WARNING" || type === "STORAGE_CAPACITY_REACHED") return <HardDrive className="h-4 w-4" />
   if (type === "PREVENTIVE_MEASURE_REMINDER") {
     return <ShieldCheck className="h-4 w-4" />
   }
@@ -89,6 +95,8 @@ function NotificationTypeIcon({ type }: { type: NotificationType }) {
 }
 
 function notificationTone(type: NotificationType) {
+  if (type === "STORAGE_CAPACITY_REACHED") return "bg-red-50 text-red-700 ring-red-100"
+  if (type === "STORAGE_USAGE_WARNING") return "bg-amber-50 text-amber-700 ring-amber-100"
   return type === "PREVENTIVE_MEASURE_REMINDER"
     ? "bg-amber-50 text-amber-700 ring-amber-100"
     : "bg-blue-50 text-blue-700 ring-blue-100"
