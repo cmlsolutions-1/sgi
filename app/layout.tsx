@@ -3,7 +3,7 @@
 import type React from "react"
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
-import { Analytics } from "@vercel/analytics/next"
+import { SafeAnalytics } from "@/components/auth/safe-analytics"
 import { headers } from "next/headers"
 import { Toaster } from "@/components/ui/sonner"
 import "./globals.css"
@@ -35,7 +35,7 @@ export default async function RootLayout({
       <body className="h-full overflow-hidden font-sans antialiased">
         {children}
         <Toaster richColors position="top-right" closeButton />
-        <Analytics />
+        <SafeAnalytics />
       </body>
     </html>
   )

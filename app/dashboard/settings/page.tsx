@@ -34,6 +34,7 @@ import {
 } from "@/lib/sgi-preferences"
 import { cn } from "@/lib/utils"
 import { CompanySubscriptionConsumption } from "@/components/subscriptions/consumption"
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
 
 const accentOptions: Array<{
   value: SgiAccent
@@ -131,6 +132,7 @@ function SelectableOption({
 }
 
 export default function SettingsPage() {
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [preferences, setPreferences] = useState<SgiPreferences>(defaultSgiPreferences)
   const [savedPreferences, setSavedPreferences] = useState<SgiPreferences>(defaultSgiPreferences)
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
@@ -394,9 +396,9 @@ export default function SettingsPage() {
                 <div>
                   <p className="text-sm font-medium">Cambio de clave</p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Aun no hay una opcion directa integrada para cambiar la clave desde ajustes. Por ahora debe
-                    gestionarse con el administrador o soporte tecnico.
+                    Actualiza tu contraseña con la clave actual. Al guardar, deberás iniciar sesión nuevamente.
                   </p>
+                  <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setChangePasswordOpen(true)}>Cambiar contraseña</Button>
                 </div>
               </div>
             </CardContent>
@@ -441,6 +443,7 @@ export default function SettingsPage() {
           </Card>
         </div>
       </div>
+      {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
     </div>
   )
 }

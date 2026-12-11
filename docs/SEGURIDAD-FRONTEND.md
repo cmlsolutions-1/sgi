@@ -106,3 +106,22 @@ no queda actualizado automaticamente al moverse el tag.
 Verificar en staging login, refresh, roles ADMIN/ADMIN_COMPANY, descargas,
 imagenes/PDF, rechazo de cookies manipuladas y ausencia de violaciones CSP.
 Este hardening no certifica que la causa del incidente haya sido identificada.
+
+## Recuperacion y cambio de contrasena
+
+Integracion frontend del 10 de diciembre de 2026; backend consultado solo en lectura.
+
+- El login ofrece recuperacion con correo y seleccion de empresa cuando existe mas de una. La consulta reutiliza `/api/auth/lookup`; el envio usa `POST /api/auth/forgot-password` sin JWT. La confirmacion no afirma que una cuenta exista ni que el correo haya sido entregado.
+- El correo debe dirigir a `/reset-password?token=...`. El token se usa en `POST /api/auth/reset-password`, no se guarda en localStorage/sessionStorage, y se elimina de la URL tras capturarlo en memoria. Recargar esa pagina requiere reabrir el enlace del correo.
+- La pagina de recuperacion no se indexa, usa `Referrer-Policy: no-referrer`, no carga Analytics y se excluye tambien del callback de envio de eventos de navegaciones anteriores. Mantener redaccion del parametro `token` en logs de proxy, CDN y monitorizacion; quitarlo del navegador no borra los registros de la peticion inicial.
+- Clave nueva de 8 a 72 caracteres, con letra y numero, y confirmacion coincidente, de acuerdo con el DTO revisado. Las contrasenas no se recortan ni se persisten.
+- Cambio autenticado desde Ajustes o menu de usuario: `PUT /api/auth/change-password` con Bearer, clave actual y nueva. Un 401 por clave actual incorrecta no activa el reintento automatico de refresh ni destruye una sesion valida.
+- Tras reset/cambio exitoso, se limpia el estado local y la cookie HttpOnly mediante el endpoint local de logout; se requiere iniciar sesion de nuevo. No se reenvia un cambio ya exitoso si falla la limpieza local.
+
+Configuracion que debe confirmar el equipo backend/despliegue:
+
+1. `PASSWORD_RESET_URL=https://<dominio-frontend>/reset-password`, o `FRONTEND_URL` correcto como base. Son variables del backend, no secretos ni variables publicas nuevas del frontend.
+2. Servicio de correo funcionando, remitente y entrega real; el frontend no envia correos directamente. Verificar expiracion, token de un solo uso, limites de solicitudes e invalidacion de sesiones en staging.
+3. No registrar claves, JWT ni tokens de recuperacion; redactar query strings sensibles en infraestructura. Usar HTTPS en produccion y no publicar el enlace en herramientas de analitica.
+
+Pruebas locales: validaciones y payloads, solicitudes publicas sin JWT, multiempresa, confirmacion neutra, token faltante/vencido, limpieza de URL, error de clave actual sin refresh, cambio Bearer, limpieza de sesion y vistas moviles. Las pruebas de navegador interceptan APIs: no enviaron correos ni modificaron contrasenas reales.

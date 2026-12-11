@@ -16,6 +16,7 @@ export async function middleware(req: NextRequest) {
   const secure = (response: NextResponse) => {
     response.headers.set("Content-Security-Policy", csp);
     response.headers.set("Cache-Control", "private, no-store");
+    if (pathname === "/reset-password") response.headers.set("Referrer-Policy", "no-referrer");
     return response;
   };
   if (!isDashboard && !isManager) return secure(NextResponse.next({ request: { headers: requestHeaders } }));

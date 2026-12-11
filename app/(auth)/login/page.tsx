@@ -20,6 +20,7 @@ import { AlertCircle, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { tokenHasRole } from "@/lib/jwt";
 import { useAuthStore, type AuthState } from "@/store/auth.store";
 import { getCompanyById } from "@/services/companyService";
+import { ForgotPasswordDialog } from "@/components/auth/forgot-password-dialog";
 
 type Company = { id: string; name: string };
 type Role = "superadmin" | "asesor" | "empresa";
@@ -43,6 +44,7 @@ export default function LoginPage() {
 
   const [error, setError] = useState<string>("");
   const [showPassword, setShowPassword] = useState(false);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
 
   const [userId, setUserId] = useState<string>("");
 
@@ -364,11 +366,13 @@ export default function LoginPage() {
                 </button>
               </form>
             )}
+            <button type="button" disabled={loading} onClick={() => setRecoveryOpen(true)} className="mx-auto block text-sm font-medium text-sky-700 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-600">¿Olvidaste tu contraseña?</button>
           </div>
 
           <p className="text-center text-xs text-slate-500 sm:text-sm lg:pt-10">© 2026 SafeCloud · CML Solutions</p>
         </div>
       </section>
+      {recoveryOpen && <ForgotPasswordDialog initialEmail={email} onClose={() => setRecoveryOpen(false)} />}
     </main>
   );
 }

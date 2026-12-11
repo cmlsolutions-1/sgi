@@ -10,6 +10,7 @@ import {
   GraduationCap,
   HardDrive,
   Inbox,
+  KeyRound,
   Loader2,
   LogOut,
   Menu,
@@ -47,6 +48,7 @@ import { getUserById } from "@/services/userService"
 import { getCompanyById } from "@/services/companyService"
 import type { NotificationItem, NotificationReferenceType, NotificationType } from "@/types/manager/notification"
 import { MobileSidebar } from "@/components/dashboard/sidebar"
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
 
 const NOTIFICATION_REFRESH_INTERVAL_MS = 15_000
 
@@ -128,6 +130,7 @@ export function Header() {
   const [error, setError] = useState<string | null>(null)
   const [notificationFilter, setNotificationFilter] = useState<"all" | "unread">("all")
   const [profileOpen, setProfileOpen] = useState(false)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [currentUser, setCurrentUser] = useState<{ name: string; email?: string; roleLabel: string }>({
@@ -536,6 +539,7 @@ export function Header() {
                 <UserCircle className="h-4 w-4" />
                 Perfil
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setChangePasswordOpen(true)} className="gap-2"><KeyRound className="h-4 w-4" />Cambiar contraseña</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => router.push("/dashboard/settings")} className="gap-2">
                 <Settings className="h-4 w-4" />
                 Ajustes
@@ -584,6 +588,7 @@ export function Header() {
           </DialogContent>
         </Dialog>
       </div>
+      {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
     </header>
   )
 }
