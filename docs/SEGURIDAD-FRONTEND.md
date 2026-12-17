@@ -125,3 +125,30 @@ Configuracion que debe confirmar el equipo backend/despliegue:
 3. No registrar claves, JWT ni tokens de recuperacion; redactar query strings sensibles en infraestructura. Usar HTTPS en produccion y no publicar el enlace en herramientas de analitica.
 
 Pruebas locales: validaciones y payloads, solicitudes publicas sin JWT, multiempresa, confirmacion neutra, token faltante/vencido, limpieza de URL, error de clave actual sin refresh, cambio Bearer, limpieza de sesion y vistas moviles. Las pruebas de navegador interceptan APIs: no enviaron correos ni modificaron contrasenas reales.
+
+### Actualizacion de correo: Nodemailer (16 de diciembre de 2026)
+
+El servicio backend revisado utiliza Nodemailer en lugar de Resend. Los tres endpoints de contrasena y el enlace `/reset-password?token=...` no cambiaron; no se requieren cambios del adaptador ni variables nuevas en el frontend.
+
+Configuracion exclusiva del entorno backend para envio real:
+
+```dotenv
+SEND_EMAIL=true
+MAILER_SERVICE=gmail
+MAILER_EMAIL=cuenta-remitente@gmail.com
+MAILER_SECRET_KEY=CONTRASENA_DE_APLICACION_DE_GOOGLE
+PASSWORD_RESET_URL=http://localhost:3001/reset-password
+PASSWORD_RESET_TOKEN_TTL_MINUTES=30
+PASSWORD_RESET_RATE_LIMIT_WINDOW_MINUTES=15
+PASSWORD_RESET_RATE_LIMIT_MAX_REQUESTS=3
+```
+
+- Los valores de remitente y clave del ejemplo son placeholders; configurarlos de forma privada, nunca en `NEXT_PUBLIC_*`, commits, capturas o chats.
+- `SEND_EMAIL=false` solo simula el envio y no entrega correos. `MAILER_EMAIL` y `MAILER_SECRET_KEY` vacios no permiten autenticar el envio real.
+- En la configuracion Gmail/password actual, utilizar una contrasena de aplicacion de la cuenta indicada en `MAILER_EMAIL`, no su contrasena habitual ni la API key de Resend. Google exige verificacion en dos pasos y que la cuenta permita contrasenas de aplicacion: https://support.google.com/accounts/answer/185833?hl=es . OAuth2 es una alternativa que requeriria configuracion backend adicional.
+- Las variables anteriores `EMAIL_PROVIDER`, `EMAIL_API_URL`, `EMAIL_API_KEY` y `EMAIL_FROM` ya no son leidas por el servicio backend de correo revisado. No mezclar ambos esquemas como si siguieran activos.
+- Reiniciar o recrear el proceso/contenedor backend al cambiar variables, ya que el transporte y la bandera se leen en el constructor del servicio.
+- En produccion, sustituir localhost por el dominio HTTPS publico del frontend. El enlace localhost solo sirve desde el equipo que ejecuta ese frontend.
+- La confirmacion generica de recuperacion no acredita entrega: el backend conserva esa respuesta aunque la cuenta no exista o falle el correo. Revisar logs SMTP sanitizados, carpeta de spam y entrega real con una cuenta de prueba autorizada. No registrar ni compartir el token/enlace completo.
+
+Verificacion de esta actualizacion: lectura del servicio Nodemailer, del mailer de recuperacion y de los DTO/controlador; pruebas unitarias frontend de recuperacion aprobadas. No se modifico el backend, no se leyeron archivos `.env` ni se enviaron correos reales.

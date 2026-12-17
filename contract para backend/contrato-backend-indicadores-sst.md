@@ -2,6 +2,8 @@
 
 Fecha: 3 de diciembre de 2026. Complementa `indicadores-sst-contract.md`; no lo elimina ni modifica sus reportes históricos.
 
+**Actualizacion del 16 de diciembre de 2026:** las nueve rutas ampliadas ya estan publicadas en Swagger local e integradas en frontend. Se retiraron demostraciones y calculos locales. Las secciones originales siguientes conservan el diagnostico de entrega; el estado vigente y las limitaciones verificadas estan en la seccion 12.
+
 ## 1. Alcance y evidencias revisadas
 
 Única entrada: **Gestión del SG-SST → Indicadores**, código `SST_INDICATORS`, ruta `/dashboard/sst-indicators`. Resumen, categorías y detalle son estados internos de esta misma página. No crear módulos, permisos de navegación, aplicaciones o dashboards adicionales.
@@ -140,7 +142,7 @@ El frontend mantiene acceso a estos PDF y generación en una sección identifica
 
 ## 6. Operaciones ampliadas propuestas
 
-Base propuesta `/api/sst-indicators/analytics`. No están implementadas ni se invocan todavía desde frontend. Colocar rutas estáticas antes de `/{id}` si el router lo requiere.
+Base `/api/sst-indicators/analytics`. Implementada por backend e integrada en frontend el 16 de diciembre de 2026. El controlador ampliado se registra antes de las rutas `/{id}` de informes originales.
 
 | Método | Ruta | Parámetros / respuesta |
 |---|---|---|
@@ -252,3 +254,49 @@ Verificación realizada en esta entrega: pruebas de lógica, navegación y segur
 Limitaciones del repositorio al verificar: `npm run lint` no puede ejecutarse porque ESLint no está instalado. `next build` con Turbopack falla por un puerto interno del compilador; con Webpack compila el código, pero el typecheck global falla por exportaciones de páginas ya existentes `JobsManager` y `WorkAreasManager` en Cargos/Áreas de trabajo, fuera del alcance de Indicadores. No se cambió esos módulos ni se desactivó el control de tipos.
 
 Referencias de implementación: `lib/sst-indicators/{catalog,model,adapter,export}.ts`, `components/dashboard/sst-indicator-detail.tsx`, `app/dashboard/sst-indicators/page.tsx`, `services/sstIndicatorsService.ts` y `tests/sst-indicators.test.cjs`.
+
+## 12. Integracion real del 16 de diciembre de 2026
+
+### Conectado en frontend
+
+- Catalogo remoto de 28 fichas y distribucion 9/9/10, con comprobacion de codigo, categoria, factor, direccion, periodicidad y version metodologica por resultado. Las metas nulas del servidor no se sustituyen por metas locales.
+- Resumen y categorias desde los GET ampliados; detalle con ficha devuelta por backend, operandos, origen, faltantes, completitud y version.
+- Historico desde `/history`, conservando cero real y valores nulos; no se rellenan huecos. Comparacion desde `/comparison` con periodos actual y anterior explicitos, sin restar observaciones localmente ni omitir periodos faltantes.
+- PDF general, por categoria e individual: se conserva la autorizacion de los exportadores backend y los datos se vuelven a consultar en la API. El contenido gerencial se maqueta en frontend; el encabezado/pie corporativos se aplican sin modificar su plantilla compartida. El PDF de las 28 fichas no sustituye los informes originales de seis calculos.
+- Informes originales: consulta, generacion explicita y descarga conservadas en su seccion previa. Abrir las vistas ampliadas no crea informes persistidos.
+- Retirados control de demostracion, fixtures de ejecucion, consultas directas a fuentes y funciones de calculo/demostracion del navegador. `lib/sst-indicators/export.ts` se elimino al sustituirse por exportaciones remotas. Los fixtures de `tests/` solo sirven para pruebas aisladas.
+- Cancelacion al cambiar filtros/empresa/sesion y descarte de respuestas anteriores. Respuestas de otra empresa, periodos incorrectos, catalogos incompletos, duplicados y versiones incompatibles se rechazan sin fallback.
+- Las consultas se envian como `CUSTOM` con fechas calendario explicitas calculadas a partir del filtro elegido; el backend aplica la regla temporal real de cada ficha. No se envian companyId, operandos ni resultados como datos confiables.
+
+### Limitaciones que siguen en el backend
+
+El catalogo revisado clasifica las capacidades asi; esto no significa que todas produzcan resultado en todas las empresas o periodos:
+
+| Disponibilidad | Codigos | Cantidad |
+|---|---|---:|
+| DERIVED | E2, E5, E7, E8, P1, P3, P4, P6, P7, R8, R9, R10 | 12 |
+| PARTIAL | E1, E3, E4, E6, E9, P5, P8, P9, R7 | 9 |
+| PENDING | P2, R1, R2, R3, R4, R5, R6 | 7 |
+
+`PARTIAL` devuelve insuficiencia y, cuando existen, complementos reales. `PENDING` devuelve pendiente de configuracion/capacidad, no un resultado calculado. Para completar estas 16 fichas deben resolverse las fuentes, reglas y snapshots descritos en las secciones 4 y 7; no basta con publicar un endpoint ni cambiar la etiqueta de disponibilidad.
+
+El servicio tambien indica que no puede reconstruir cortes `asOf` pasados sin snapshots, y mantiene restricciones temporales por mes/ano/corte. El frontend muestra el motivo en vez de inventar una serie. Todas las metas del catalogo revisado son null: no se muestra cumplimiento contra una meta inventada.
+
+### Verificacion
+
+- Nueve rutas ampliadas confirmadas en Swagger local y compatibilidad de las 28 definiciones contrastada con el codigo backend, solo en lectura.
+- Pruebas unitarias del adaptador: catalogo, nulos/cero, empresa, periodos, metodologia, historicos, tres rutas de PDF y errores sin mocks.
+- Navegador escritorio/movil con respuestas aisladas: 28 fichas, categorias, detalle, historico, comparacion, tres descargas PDF, errores y rechazo de empresa ajena. Sin consultas a fuentes personales ni escrituras en backend.
+- TypeScript mantiene los dos errores preexistentes de exportaciones `JobsManager`/`WorkAreasManager`; no se desactivo el control de tipos.
+
+No se modifico el backend, no se crearon datos reales y esta verificacion no certifica datos, PDFs ni disponibilidad del despliegue de produccion. Las pruebas de navegador utilizan fixtures exclusivos de tests, nunca un fallback en el aplicativo.
+
+### Presentacion gerencial del PDF
+
+- Contenido en `lib/sst-indicators/report-pdf.ts`: resumen ejecutivo, tablas por categoria y metodos de calculo con formulas, operandos y metas disponibles. Solo se exportan resultados CALCULATED finitos con origen API o DERIVED; cero es un resultado valido. Las fichas sin resultado se omiten y no se genera un PDF vacio.
+- El documento no muestra estados pendientes, faltantes, etiquetas del backend, completitud, versiones de formula ni marcas temporales tecnicas. Los insumos, metas y complementos nulos se omiten. El aplicativo conserva estos estados para gestionarlos; no se altera la respuesta del servidor ni se inventan valores. Una nota delimita el alcance del informe a los indicadores reportados, sin afirmar cobertura completa del catalogo.
+- Tipografia serif de 12 puntos para lectura, jerarquia de titulos, tablas sin cuadriculas verticales, tablas/figuras numeradas, titulos en cursiva y notas de fuente. Criterios de presentacion APA adaptados al documento corporativo, no certificacion de cumplimiento academico estricto. Referencias: https://apastyle.apa.org/style-grammar-guidelines/paper-format/font y https://apastyle.apa.org/style-grammar-guidelines/tables-figures .
+- Figuras vectoriales: cantidad de indicadores reportados por categoria, barras de resultados con unidad porcentual e historico individual con huecos donde falten valores. Las tablas historicas omiten registros sin resultado. No se suman unidades distintas ni se confunde disponibilidad con cumplimiento. Los colores no atribuyen un semaforo sin meta configurada.
+- Se reutiliza `applySafeCloudCorporateTemplate` mediante la descarga existente: no se editaron encabezados, pies, logos ni numeracion corporativa. El cuerpo fuente se dimensiona para mantener escala 1:1 dentro del area reservada.
+- El endpoint de exportacion backend se consulta primero: si niega el permiso o falla, no se genera una alternativa que eluda la autorizacion. La generacion de contenido no persiste informes ni altera resultados.
+- Pruebas de PDF con unidades mixtas, cero/nulos, historico interrumpido, texto extenso y saltos de pagina; revision de paginas renderizadas de las tres descargas. Las muestras utilizan datos exclusivos de pruebas, no cifras del cliente.

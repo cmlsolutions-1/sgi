@@ -9,7 +9,7 @@ import {
   TrendingUp, TriangleAlert, UserCheck, Users, Wallet, Waves, type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { categories, definitions, type Category } from "@/lib/sst-indicators/catalog"
+import { categories, definitions, type Category, type Definition } from "@/lib/sst-indicators/catalog"
 import { displayValue, type Indicator } from "@/lib/sst-indicators/model"
 
 const icons: Record<string, LucideIcon> = {
@@ -35,32 +35,32 @@ export function IndicatorGlyph({ code, small = false }: { code: string; small?: 
 export function IndicatorAvailability({ items }: { items: Indicator[] }) {
   const stats = [
     { icon: BarChart3, label: "Indicadores", value: 28, color: "text-blue-700" },
-    { icon: CheckCircle2, label: "Resultados reales", value: items.filter(i => i.status === "CALCULATED" && i.origin !== "DEMO").length, color: "text-emerald-700" },
+    { icon: CheckCircle2, label: "Resultados reales", value: items.filter(i => i.status === "CALCULATED").length, color: "text-emerald-700" },
     { icon: CalendarCheck, label: "Por completar", value: items.filter(i => i.status !== "CALCULATED").length, color: "text-amber-700" },
-    { icon: FlaskConical, label: "Demostración", value: items.filter(i => i.origin === "DEMO").length, color: "text-muted-foreground" },
+    { icon: ShieldAlert, label: "Errores de consulta", value: items.filter(i => i.status === "ERROR" || i.status === "FORBIDDEN").length, color: "text-muted-foreground" },
   ]
   return <div className="grid grid-cols-2 gap-x-5 gap-y-4 py-2 sm:grid-cols-4" aria-label="Disponibilidad de indicadores">{stats.map(({ icon: Icon, label, value, color }) => <div key={label} className="flex min-w-0 items-center gap-3 sm:justify-center"><Icon aria-hidden="true" className={`h-5 w-5 shrink-0 ${color}`} strokeWidth={1.6} /><div><p className="text-xs text-muted-foreground">{label}</p><p className={`mt-0.5 text-xl font-semibold tabular-nums ${color}`}>{value}</p></div></div>)}</div>
 }
 
-export function IndicatorCategoryCards({ items, onSelect, onDetail }: { items: Indicator[]; onSelect: (key: Category) => void; onDetail: (code: string) => void }) {
+export function IndicatorCategoryCards({ items, catalog = definitions, onSelect, onDetail }: { items: Indicator[]; catalog?: Definition[]; onSelect: (key: Category) => void; onDetail: (code: string) => void }) {
   return <div className="grid gap-4 md:grid-cols-3">{(Object.keys(categories) as Category[]).map(key => {
     const theme = categoryAppearance[key], Icon = theme.icon
-    const available = items.filter(item => definitions.find(def => def.code === item.code)?.category === key && item.status === "CALCULATED" && item.origin !== "DEMO").length
+    const available = items.filter(item => catalog.find(def => def.code === item.code)?.category === key && item.status === "CALCULATED").length
     return <article key={key} className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-t-[3px] bg-card ${theme.border}`}>
       <div className="flex items-start gap-3 px-4 pb-4 pt-5"><span aria-hidden="true" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md ${theme.background} ${theme.color}`}><Icon className="h-5 w-5" strokeWidth={1.7} /></span><div className="min-w-0 flex-1"><h2 className="text-lg font-semibold">{categories[key].name}</h2><p className="mt-0.5 text-xs leading-5 text-muted-foreground">{categories[key].description}</p></div><span className={`text-2xl font-semibold tabular-nums ${theme.color}`} aria-label={`${categories[key].count} indicadores`}>{categories[key].count}</span></div>
       <div className="mx-4 flex items-center justify-between border-y py-2 text-xs"><span className="flex items-center gap-1.5 text-muted-foreground"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />Resultados reales</span><span className="font-medium tabular-nums">{available} / {categories[key].count}</span></div>
-      <ul className="flex-1 px-2 py-2">{definitions.filter(def => def.category === key).map(def => <li key={def.code}><button className="group flex min-h-12 w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors hover:bg-secondary/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => onDetail(def.code)}><IndicatorGlyph code={def.code} small /><span className="w-6 shrink-0 text-[11px] font-medium text-muted-foreground">{def.code}</span><span className="min-w-0 flex-1 text-[13px] leading-5">{def.name}</span><ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" /></button></li>)}</ul>
+      <ul className="flex-1 px-2 py-2">{catalog.filter(def => def.category === key).map(def => <li key={def.code}><button className="group flex min-h-12 w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors hover:bg-secondary/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => onDetail(def.code)}><IndicatorGlyph code={def.code} small /><span className="w-6 shrink-0 text-[11px] font-medium text-muted-foreground">{def.code}</span><span className="min-w-0 flex-1 text-[13px] leading-5">{def.name}</span><ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" /></button></li>)}</ul>
       <div className="border-t px-4 py-3"><Button variant="outline" className="w-full justify-between" onClick={() => onSelect(key)}>Ver {categories[key].count} indicadores<ArrowRight aria-hidden="true" className="h-4 w-4" /></Button></div>
     </article>
   })}</div>
 }
 
-export function IndicatorResultCard({ item, state, onDetail }: { item: Indicator; state: ReactNode; onDetail: (code: string) => void }) {
-  const def = definitions.find(d => d.code === item.code)!, theme = categoryAppearance[def.category]
+export function IndicatorResultCard({ item, def, state, onDetail }: { item: Indicator; def: Definition; state: ReactNode; onDetail: (code: string) => void }) {
+  const theme = categoryAppearance[def.category]
   const frequency = def.frequency === "MONTHLY" ? "Mensual" : def.frequency === "ANNUAL" ? "Anual" : def.frequency === "CUTOFF" ? "Al corte" : "Por período"
   return <article className="flex min-w-0 flex-col rounded-lg border bg-card transition-shadow hover:shadow-sm">
     <div className="flex items-start gap-3 p-4"><IndicatorGlyph code={item.code} /><div className="min-w-0 flex-1"><span className={`text-[11px] font-semibold ${theme.color}`}>{item.code} <span className="ml-1 font-normal text-muted-foreground">/ {frequency}</span></span><h3 className="mt-1 text-sm font-semibold leading-5">{def.name}</h3></div></div>
-    <div className="flex flex-1 flex-col gap-3 px-4 pb-4"><strong className={`text-2xl font-semibold tabular-nums ${item.value === null ? "text-muted-foreground" : "text-foreground"}`}>{displayValue(item, def)}</strong><div>{state}</div><p className="min-h-10 flex-1 text-xs leading-5 text-muted-foreground">{item.value === null ? item.missing.join(" ") : item.origin === "DEMO" ? "Ejemplo independiente del resultado oficial." : `${item.period.start} a ${item.period.end}`}</p></div>
+    <div className="flex flex-1 flex-col gap-3 px-4 pb-4"><strong className={`text-2xl font-semibold tabular-nums ${item.value === null ? "text-muted-foreground" : "text-foreground"}`}>{displayValue(item, def)}</strong><div>{state}</div><p className="min-h-10 flex-1 text-xs leading-5 text-muted-foreground">{item.value === null ? item.missing.join(" ") : `${item.period.start} a ${item.period.end}`}</p></div>
     <div className="border-t px-4 py-2"><Button size="sm" variant="ghost" className="w-full justify-between px-0 text-primary hover:bg-transparent" onClick={() => onDetail(item.code)}>Ver detalle<ArrowRight aria-hidden="true" className="h-4 w-4" /></Button></div>
   </article>
 }
