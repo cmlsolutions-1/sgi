@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict'), crypto = require('node:crypto'), path = require('node:path')
+const { PDFDocument } = require('pdf-lib')
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || '/Users/cristiancortes/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 require('@next/env').loadEnvConfig(path.resolve(__dirname, '..'), true, { info() {}, error() {} })
 // The development signing key stays local; all browser API requests are intercepted.
@@ -9,10 +10,11 @@ const token = `${header}.${payload}.${crypto.createHmac('sha256', process.env.SE
 const modules = [{ id: 'pesv', code: 'PESV', name: 'PESV', parentId: null, index: 1, children: [{ id: 'indicators', code: 'PESV_INDICATORS', name: 'Indicadores y autogestión', parentId: 'pesv', index: 1 }] }]
 const protocolId = '577ad074-f2df-4585-8974-f544f782ec2b'
 const year = new Date().getFullYear()
-const protocol = { id: protocolId, version: 3, level: 'Básico', rateConstant: 5000000, costMethod: 'SUM', measurementProtocol: JSON.stringify({ safecloudProtocol: 1, fields: { name: 'Protocolo del servidor' } }) }
+const protocol = { id: protocolId, version: 3, level: 'Básico', rateConstant: 5000000, costMethod: 'SUM', measurementProtocol: JSON.stringify({ safecloudProtocol: 1, fields: { name: 'Protocolo del servidor' } }), history: [{ createdAt: `${year}-01-10T12:00:00Z`, event: 'CREATED', snapshot: { id: 'internal-history-id', name: 'Protocolo de medición', measurementProtocol: '{"internal":"never show"}' } }] }
 const report = { id: 'report-api', year, reportVersion: 7, version: 2, status: 'DRAFT', level: 'Básico', createdAt: `${year}-01-10T12:00:00Z`, rows: [{ category: 'ORGANIZATION', label: 'companyName', value: 'Empresa API' }], steps: [], sourceSnapshot: { capturedAt: `${year}-01-10`, measurements: [], reviews: [], completeness: { complete: false, missing: ['CSV_REVIEW:Q1'] }, documents: [] } }
 let browser
 async function run() {
+  const pdf = await PDFDocument.create(); pdf.addPage(); const exportBytes = Buffer.from(await pdf.save()), exports = []
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
   const origin = process.env.TEST_ORIGIN || 'http://localhost:3001', errors = [], writes = []
@@ -29,7 +31,8 @@ async function run() {
       assert.equal(pathname, `/api/pesv/indicators/protocol/${protocolId}/documents`)
       assert.match(request.postData(), /PESV_INDICATOR_EVIDENCE/)
       uploaded = true; data = { id: 'proof-api' }
-    } else if (pathname === '/api/modules/me') data = modules
+    } else if (pathname.endsWith('/report-api/export')) { exports.push(pathname); await route.fulfill({ contentType: 'application/pdf', body: exportBytes }); return }
+    else if (pathname === '/api/modules/me') data = modules
     else if (pathname === '/api/company/me') data = { id: 'company-test', name: 'Empresa API' }
     else if (pathname.startsWith('/api/user/')) data = { id: 'isolated-browser-test', name: 'Prueba' }
     else if (pathname === '/api/notifications/unread-count') data = { count: 0 }
@@ -45,6 +48,11 @@ async function run() {
   await page.goto(origin + '/dashboard/pesv-indicators')
   await page.getByRole('tab', { name: 'Protocolo', exact: true }).click()
   await page.getByRole('heading', { name: 'Protocolo del servidor', exact: true }).waitFor()
+  const history = page.getByRole('list', { name: 'Historial de actividad', exact: true })
+  await history.getByText('Creación de protocolo de medición', { exact: true }).waitFor()
+  assert.ok(!(await history.innerText()).includes('internal-history-id'))
+  assert.ok(!(await history.innerText()).includes('CREATED'))
+  assert.ok(!(await history.innerText()).includes('{'))
   await page.getByRole('button', { name: 'Cargar evidencia', exact: true }).click()
   await page.getByLabel('Seleccionar evidencia', { exact: true }).setInputFiles({ name: 'soporte.png', mimeType: 'image/png', buffer: Buffer.from('test-image') })
   await page.getByRole('dialog').getByRole('button', { name: 'Cargar evidencia', exact: true }).click()
@@ -58,6 +66,10 @@ async function run() {
   await page.getByText('Borrador', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Acciones del reporte report-api', exact: true }).click()
   assert.equal(await page.getByRole('menuitem', { name: 'Registrar presentación', exact: true }).getAttribute('aria-disabled'), 'true')
+  const download = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: 'Descargar PDF', exact: true }).click()
+  assert.equal((await download).suggestedFilename(), `pesv-autogestion-${year}.pdf`)
+  assert.deepEqual(exports, ['/api/pesv/indicators/annual-reports/report-api/export'])
   await page.keyboard.press('Escape')
   await page.screenshot({ path: '/tmp/pesv-indicators-reports.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })

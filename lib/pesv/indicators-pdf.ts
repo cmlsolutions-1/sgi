@@ -1,33 +1,23 @@
-import jsPDF from "jspdf"
-import autoTable from "jspdf-autotable"
 import { text, type Evidence } from "./planning"
 import { aggregate, definitions, evidenceDate, formulaLabel, periodLabel, quarterEnd, reportWarnings, stepNames, type AnnualReport, type CsvReview, type IndicatorDefinition, type IndicatorsState, type Level, type Measurement } from "./indicators"
-import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { addSafeCloudPdfHeading, addSafeCloudPdfSignatures, createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE } from "@/lib/pdf/safecloud-pdf-style"
+import { downloadCorporatePdfBlob } from "@/lib/pdf/safecloud-corporate-pdf"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 export function resultLabel(result: number | null, definition: IndicatorDefinition) {
   if (result === null) return "Sin base de cálculo"
   return definition.formula === "COST" ? new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(result) : `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(result)} ${definition.unit}`
 }
 function document(title: string, subtitle: string) {
-  const doc = createSafeCloudPdf()
-  const header = () => {
-    addSafeCloudPdfHeading(doc, title, subtitle)
-  }
+  const report = managementDocument(title, subtitle)
   const table = (head: string[], body: string[][]) => {
-    const previous = (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY
-    let startY = previous ? previous + 7 : 40
-    if (startY > 247) { doc.addPage(); startY = 40 }
-    autoTable(doc, { head: [head], body: body.length ? body : [head.map((_, index) => index === 0 ? "Sin registros disponibles" : "")], margin: { top: 40, bottom: 20 }, startY, styles: { fontSize: SAFE_CLOUD_PDF_STYLE.captionSize }, rowPageBreak: "avoid" })
+    report.table(head[0] === "Campo" ? "Ficha de información" : head[0] === "Indicador" ? "Resultados de indicadores" : head[0], head, body)
   }
   const files = (evidence: Evidence[]) => { if (evidence.length) table(["Soporte", "Fecha de carga"], evidence.map(e => [e.name, evidenceDate(e.uploadedAt)])) }
   const finish = (name: string, signature = true) => {
-    if (signature) { doc.addPage(); addSafeCloudPdfHeading(doc, "Revisión y firma"); addSafeCloudPdfSignatures(doc, [{ label: "Nombre y firma", detail: "Responsable de la revisión" }, { label: "Cargo y fecha", detail: "Control de aprobación" }], 54) }
-    const pages = doc.internal.pages.length - 1
-    for (let page = 1; page <= pages; page++) { doc.setPage(page); header() }
-    void saveCorporatePdf(doc, { documentName: title }, name)
+    if (signature) report.signatures()
+    void downloadCorporatePdfBlob(report.blob(), { documentName: title }, name)
   }
-  return { doc, table, files, finish }
+  return { doc: report.doc, table, files, finish }
 }
 export function downloadMeasurement(measurement: Measurement) {
   const pdf = document("Ficha y medición de indicador PESV", `${measurement.year} · ${periodLabel(measurement.definition, measurement.period)} · ${measurement.loss || "General"}`)

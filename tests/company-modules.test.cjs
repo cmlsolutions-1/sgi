@@ -35,6 +35,9 @@ assert.equal(result.unknown.length, 2)
 assert.deepEqual(selectedInactiveParentPermissions([{ id: 'employee-view', name: 'Ver empleados' }, { id: 'training-view', name: 'Ver capacitaciones' }], catalog, ['employees'], ['employee-view', 'training-view']).map(permission => permission.id), ['training-view'])
 assert.deepEqual(selectedInactiveParentPermissions([{ id: 'training-view', name: 'Ver capacitaciones' }], catalog, ['employees', 'planning'], ['training-view']), [])
 const legacy = require('../lib/manager/legacy-permission-modules.json')
+for (const code of ['PESV_IMPROVEMENT', 'PESV_COMMUNICATIONS']) {
+  assert.equal(Object.values(legacy).filter(value => value === code).length, 6, 'All six backend permissions are grouped under ' + code)
+}
 for (const [name, code] of Object.entries(legacy)) {
   const grouped = groupCompanyPermissions([{ id: 'live-backend-id', name }], [{ id: 'parent', parentId: null, index: 1, children: [{ id: 'child', code, index: 1, parentId: 'parent' }] }])
   assert.equal(grouped.groups[0].children[0].permissions[0].id, 'live-backend-id')

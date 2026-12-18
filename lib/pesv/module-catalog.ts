@@ -91,6 +91,7 @@ export const pesvIntegratedCodes = new Set([
   "PESV_EMERGENCIES", "PESV_INVESTIGATIONS", "PESV_MANAGED_ROADS",
   "PESV_JOURNEYS", "PESV_VEHICLE_INSPECTIONS", "PESV_CHANGE_CONTRACTORS", "PESV_DOCUMENT_RETENTION",
   "PESV_INDICATORS", "PESV_STATISTICS", "PESV_AUDITS",
+  "PESV_IMPROVEMENT", "PESV_COMMUNICATIONS",
 ])
 
 export function isPesvModuleAllowed(code: string, allowedCodes: ReadonlySet<string>) {

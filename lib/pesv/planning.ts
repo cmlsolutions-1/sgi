@@ -341,7 +341,7 @@ export function initialFollowUpValues(item: RecordItem) {
 }
 export function itemStatus(item: RecordItem) {
   if (item.remoteStatus !== "ARCHIVED") {
-    if (["journey-procedure", "journey", "inspection-procedure", "vehicle-profile", "vehicle-inspection", "vehicle-maintenance", "change-procedure", "change", "contractor", "contractor-check", "archive-procedure", "archive-record", "archive-review", "statistical-event", "statistical-analysis", "loss-matrix", "audit-procedure", "pesv-audit", "audit-finding"].includes(item.kind)) {
+    if (["journey-procedure", "journey", "inspection-procedure", "vehicle-profile", "vehicle-inspection", "vehicle-maintenance", "change-procedure", "change", "contractor", "contractor-check", "archive-procedure", "archive-record", "archive-review", "statistical-event", "statistical-analysis", "loss-matrix", "audit-procedure", "pesv-audit", "audit-finding", "pesv-acpm-format", "communication-mechanism", "pesv-communication", "pesv-feedback"].includes(item.kind)) {
       const status = assuranceStatus(item, dateToday()) ?? operationalStatus(item, dateToday())
       if (status) return status
     }

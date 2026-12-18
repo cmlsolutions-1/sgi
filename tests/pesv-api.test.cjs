@@ -81,7 +81,7 @@ async function main() {
   assert.ok(!nav.filterNavigationByModules(nav.navigation, parent([])).some(i => i.code === 'PESV'))
   const enabled = parent([child('PESV_RESPONSIBLE'), child('PESV_IMPROVEMENT')])
   const pesv = nav.filterNavigationByModules(nav.navigation, enabled).find(i => i.code === 'PESV')
-  assert.deepEqual(pesv.subItems.map(i => i.code), ['PESV', 'PESV_RESPONSIBLE'])
+  assert.deepEqual(pesv.subItems.map(i => i.code), ['PESV', 'PESV_RESPONSIBLE', 'PESV_IMPROVEMENT'])
   assert.equal(nav.isDashboardPathAllowed('/dashboard/pesv-policy', enabled), false)
   assert.equal(nav.isDashboardPathAllowed('/dashboard/pesv-risks', enabled), false)
   assert.equal(nav.isDashboardPathAllowed('/dashboard/pesv-responsible', enabled), true)
@@ -188,6 +188,8 @@ async function main() {
   assert.equal(JSON.parse(calls[0].body).version, 4)
   assert.equal(JSON.parse(calls[0].body).indicatorId, 'CPlan')
   assert.equal(JSON.parse(calls[0].body).workActivityNames, undefined)
+  await indicatorApi.saveApiSheet({ ...sheetForApi, workActivityIds: [] }, [correctDefinition])
+  assert.deepEqual(JSON.parse(calls.at(-1).body).workActivityIds, [])
   const measurementForApi = { id: 'measurement-id', remoteVersion: 2, indicatorId: 'work', year: '2026', period: '1', loss: '', numerator: 1, denominator: 2, result: 50, analysis: 'Avance', source: 'Plan', sourceDetails: '', registeredAt: '2026-04-01', definition: workDefinition, sheet: sheetForApi, rateConstant: 5000000, costMethod: 'SUM', evidence: [] }
   await indicatorApi.saveApiMeasurement(measurementForApi, [correctDefinition])
   const sentMeasurement = JSON.parse(calls.at(-1).body)
@@ -235,7 +237,7 @@ async function main() {
   assert.equal(annualPayload.year, 2026)
   assert.equal(annualPayload.status, 'DRAFT')
   assert.ok(!annualPayload.rows.some(row => row.category === 'SNAPSHOT'), 'Native backend snapshots replace embedded measurement/review JSON for new reports')
-  assert.throws(() => indicatorApi.annualReportPayload({ ...annualDraft, steps: [{ step: 2, status: 'Sin evaluar', observations: '' }] }), /pasos 2/)
+  assert.deepEqual(indicatorApi.annualReportPayload({ ...annualDraft, steps: [{ step: 2, status: 'Sin evaluar', observations: '' }] }).steps, [{ step: '2', status: 'Sin evaluar', observations: '' }])
   const capturedSheet = { ...rawSheet, baseline: '5', version: 2 }
   const capturedMeasurement = { ...rawMeasurement, sourceDetails: 'Fuente histórica', links: { definition: correctDefinition, sheet: capturedSheet } }
   const capturedReview = { id: 'review-old', year: 2026, quarter: 1, date: '2026-04-01', measurementIds: ['measurement-id'], reviewerIds: ['person'], conclusion: 'Conclusión histórica', decisions: 'Decisiones', links: { reviewers: [{ id: 'person', name: 'Revisor' }], measurements: [capturedMeasurement] } }
@@ -251,6 +253,20 @@ async function main() {
   assert.equal(historicalReport.reviews[0].measurements[0].sheet.baseline, '5')
   assert.equal(historicalReport.reviews[0].evidence[0].name, 'acta-historica.pdf')
   assert.equal(historicalReport.sourceMissing[0], 'CSV_REVIEW:Q2')
+  capturedReport.sourceSnapshot.objectives = [{ id: 'native-objective', name: 'Objetivo del corte', year: 2026, target: '80', status: 'COMPLETED', version: 3 }]
+  capturedReport.sourceSnapshot.nextObjectives = []
+  capturedReport.sourceSnapshot.programs = [{ id: 'native-program', name: 'Programa del corte', year: 2026, activities: [{ id: 'native-activity', name: 'Actividad', budget: '350000', responsibleId: 'person', startDate: '2026-01-01', endDate: '2026-12-31' }] }]
+  const nativeReport = (await indicatorApi.loadApiIndicators({ workActivities: [] })).state.reports[0]
+  assert.equal(nativeReport.objectives[0].id, 'native-objective')
+  assert.equal(nativeReport.objectives[0].values.target, '80')
+  assert.equal(nativeReport.programs[0].activities[0].budget, '350000')
+  assert.deepEqual(nativeReport.nextObjectives, [])
+  const nativeRespond = respond
+  respond = url => url.includes('/annual-reports/report-id/documents?') ? response([
+    { id: 'signed', description: 'SafeCloud:purpose:SIGNED;SafeCloud:report:report-id;SafeCloud:cut:abc', originalName: 'firmado.pdf' },
+    { id: 'receipt', purpose: 'RECEIPT', originalName: 'radicado.pdf' },
+  ]) : nativeRespond(url)
+  assert.deepEqual((await indicatorApi.loadApiIndicators({ workActivities: [] })).state.reports[0].evidence.map(e => e.targetId), ['SIGNED', 'RECEIPT'])
   respond = liveRespond
   calls = []
   let annualStatus = 'DRAFT', annualVersion = 5
@@ -273,6 +289,13 @@ async function main() {
     : response({ status: 'DRAFT', version: 5, presentations: [] })
   await assert.rejects(() => indicatorApi.presentApiAnnual('report-id', { date: '2027-01-02', authority: 'A', reference: 'R' }), /Faltan cortes/)
   assert.deepEqual(calls.map(call => call.method), ['GET', 'PUT'], 'Failed closure must not create a presentation')
+  calls = []; respond = (url, options) => response(options.method === 'GET' ? { status: 'DRAFT', version: 7 } : {})
+  await indicatorApi.uploadIndicatorEvidence('report', 'report-id', file, 'RECEIPT')
+  assert.deepEqual(calls.map(call => call.method), ['GET', 'PUT', 'POST'])
+  assert.deepEqual(JSON.parse(calls[1].body), { status: 'CLOSED', version: 7 })
+  calls = []; respond = (url, options) => options.method === 'PUT' ? Response.json({ ok: false, message: 'Falta firma del corte' }, { status: 422 }) : response({ status: 'DRAFT', version: 7 })
+  await assert.rejects(() => indicatorApi.uploadIndicatorEvidence('report', 'report-id', file, 'RECEIPT'), /Falta firma/)
+  assert.deepEqual(calls.map(call => call.method), ['GET', 'PUT'])
   respond = liveRespond
   const beforeFailure = respond
   respond = () => { throw new Error('Backend unavailable') }
@@ -409,6 +432,67 @@ async function main() {
   const risk = load('lib/pesv/road-risks-api.ts')
   const riskPayload = risk.roadRiskPayload({ name: 'Riesgo', diagnosisId: '', sourceId: '', sourceLabel: 'server-only', exposure: 3, probability: 2, history: ['do-not-send'] }, 2)
   assert.equal(riskPayload.version, 2); assert.equal(riskPayload.sourceLabel, undefined); assert.equal(riskPayload.history, undefined); assert.equal(riskPayload.diagnosisId, undefined)
+  for (const module of ['improvement', 'communications']) assert.equal(planning.isPlanningApiModule(module), true)
+  assert.equal(planning.planningResource('pesv-acpm-format'), 'improvementAcpm')
+  assert.equal(planning.planningResource('pesv-feedback'), 'communicationFeedback')
+  const acpmKind = domain.configs.improvement.kinds[0]
+  const acpmValues = { name: 'Acción del servidor', year: '2026', consecutive: 'ACPM-PESV-2026-001', findingId: '', investigationId: '', documentDate: '2026-01-01', type: 'Correctiva', origin: 'Otro', source: 'Fuente', description: 'Situación', causes: 'Causas', action: 'Acción', responsibleId: 'person', startDate: '2026-01-01', endDate: '2026-12-31', resources: 'Recursos', verification: 'Criterios', approver: 'Gerencia' }
+  const createAcpm = planning.planningPayload(acpmKind, acpmValues, [], emptyCatalogs)
+  assert.equal(createAcpm.consecutive, 'ACPM-PESV-2026-001')
+  assert.equal(createAcpm.year, 2026)
+  assert.equal(createAcpm.findingId, undefined)
+  for (const origin of ['Auditoría', 'Investigación', 'Indicadores', 'Inspección', 'Verificación', 'Otro']) {
+    const values = { ...acpmValues, origin, findingId: 'finding-id', investigationId: 'investigation-id' }
+    const creating = planning.planningPayload(acpmKind, values, [], emptyCatalogs)
+    const updating = planning.planningPayload(acpmKind, values, [], emptyCatalogs, 3)
+    assert.equal(creating.findingId, origin === 'Auditoría' ? 'finding-id' : undefined)
+    assert.equal(creating.investigationId, origin === 'Investigación' ? 'investigation-id' : undefined)
+    assert.equal(updating.findingId, origin === 'Auditoría' ? 'finding-id' : null)
+    assert.equal(updating.investigationId, origin === 'Investigación' ? 'investigation-id' : null)
+    const visible = domain.visibleFields(acpmKind, values)
+    assert.equal(visible.some(f => f.key === 'findingId'), origin === 'Auditoría')
+    assert.equal(visible.some(f => f.key === 'investigationId'), origin === 'Investigación')
+    const assurance = load('lib/pesv/assurance.ts').deriveAssurance('pesv-acpm-format', values, [])
+    assert.equal(assurance.investigationId, origin === 'Investigación' ? 'investigation-id' : '')
+    assert.equal(assurance.findingId, origin === 'Auditoría' ? 'finding-id' : '')
+  }
+  const updateAcpm = planning.planningPayload(acpmKind, acpmValues, [], emptyCatalogs, 4)
+  assert.equal(updateAcpm.version, 4); assert.equal(updateAcpm.recordVersion, undefined)
+  const communicationKind = domain.configs.communications.kinds.find(k => k.id === 'pesv-communication')
+  const communicationPayload = planning.planningPayload(communicationKind, { quarter: '4', year: '2026', investigationIds: [], riskIds: [] }, [], emptyCatalogs, 2)
+  assert.equal(communicationPayload.quarter, 4); assert.equal(communicationPayload.version, 2)
+  assert.deepEqual(communicationPayload.investigationIds, [])
+  const target = await planning.planningDocumentTarget({ kind: 'pesv-feedback' }, 'RESPONSE')
+  assert.equal(target.targetId, undefined); assert.equal(target.description, 'SafeCloud:purpose:RESPONSE')
+  calls = []; respond = () => response({})
+  for (const resource of ['improvementAcpm', 'communicationMechanisms', 'quarterlyCommunications', 'communicationFeedback']) {
+    await api.uploadPesvDocument(resource, 'record', file)
+    assert.equal(calls.at(-1).body.get('type'), resource === 'improvementAcpm' ? 'ACPM_EVIDENCE' : 'PESV_COMMUNICATION_EVIDENCE')
+  }
+  for (const module of ['improvement', 'communications']) {
+    calls = []
+    respond = url => {
+      if (url.includes('/documents?')) return response([{ id: 'proof', originalName: 'soporte.pdf', mimeType: 'application/pdf', description: 'SafeCloud:purpose:RESPONSE', referenceType: module === 'improvement' ? 'ACPM_ENTRY' : 'PESV_COMMUNICATION_ENTRY', referenceId: 'entry' }])
+      if (url.includes('?')) return response({ items: [{ id: 'record' }], total: 1 })
+      return response({ id: 'record', ...acpmValues, version: 4, createdAt: '2026-01-01', entries: [{ id: 'entry', kind: 'FOLLOW_UP', date: '2026-01-02', progress: 20 }], history: [{ event: 'CREATED', createdAt: '2026-01-01' }] })
+    }
+    const remote = await planning.planningRecords(module, emptyCatalogs)
+    assert.equal(remote[0].remoteVersion, 4)
+    assert.equal(remote[0].entries[0].progress, 20)
+    assert.equal(remote[0].history[0].action, 'CREATED')
+    assert.ok(!calls.some(c => c.url.includes('/entries')), 'Read embedded entries, not unsupported GET entries routes')
+    const feedback = remote.find(r => r.kind === 'pesv-feedback')
+    if (feedback) assert.equal(feedback.evidence[0].targetId, 'RESPONSE')
+    else assert.equal(remote[0].evidence[0].targetId, 'entry')
+    if (module === 'improvement') assert.equal(domain.itemStatus(remote[0]), 'Formato con soporte')
+    else assert.equal(domain.itemStatus(remote.find(r => r.kind === 'communication-mechanism')), 'Documentado')
+    respond = () => Response.json({ ok: false, message: 'Sin permiso PESV' }, { status: 403 })
+    await assert.rejects(() => planning.planningRecords(module, emptyCatalogs), /Sin permiso PESV/)
+  }
+  for (const code of ['PESV_IMPROVEMENT', 'PESV_COMMUNICATIONS']) {
+    assert.equal(nav.isDashboardPathAllowed(code === 'PESV_IMPROVEMENT' ? '/dashboard/pesv-improvement' : '/dashboard/pesv-communications', parent([])), false)
+    assert.ok(nav.filterNavigationByModules(nav.navigation, parent([child(code)])).find(i => i.code === 'PESV').subItems.some(i => i.code === code))
+  }
   const integrated = ['PESV_PROGRAMS', 'PESV_WORK_PLAN', 'PESV_RISKS', 'PESV_TRAINING', 'PESV_BEHAVIOR', 'PESV_EMERGENCIES', 'PESV_INVESTIGATIONS', 'PESV_MANAGED_ROADS', 'PESV_JOURNEYS', 'PESV_VEHICLE_INSPECTIONS', 'PESV_CHANGE_CONTRACTORS', 'PESV_DOCUMENT_RETENTION', 'PESV_INDICATORS', 'PESV_STATISTICS', 'PESV_AUDITS']
   for (const code of integrated) assert.ok(nav.filterNavigationByModules(nav.navigation, parent([child(code)])).find(i => i.code === 'PESV').subItems.some(i => i.code === code))
   assert.ok(!/localStorage|FileReader/.test(fs.readFileSync(path.join(root, 'app/dashboard/pesv-risks/page.tsx'), 'utf8')))

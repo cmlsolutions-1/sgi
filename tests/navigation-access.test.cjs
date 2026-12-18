@@ -38,6 +38,10 @@ async function run(){
  assert.ok(paths(riskLabor).includes('/dashboard/occupational'))
  assert.ok(paths([{id:'employee',code:'EMPLOYEE',parentId:null,children:[]},{id:'jobs',code:'JOBS',parentId:'employee'}]).includes('/dashboard/jobs'),'Flat explicit child grants are supported')
  const service=load('services/modulesService.ts')
+ const pesv=[{id:'pesv',code:'PESV',parentId:null,children:['PESV_IMPROVEMENT','PESV_COMMUNICATIONS'].map(code=>({id:code,code,parentId:'pesv'}))}]
+ assert.ok(paths(pesv).includes('/dashboard/pesv-improvement'))
+ assert.ok(paths(pesv).includes('/dashboard/pesv-communications'))
+ assert.ok(!paths(pesv).includes('/dashboard/pesv-audits'))
  response=Response.json({ok:true,data:employeeOnly})
  assert.deepEqual(await service.getMyModules(),employeeOnly)
  assert.equal(calls[0].options.cache,'no-store')

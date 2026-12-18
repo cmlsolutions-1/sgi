@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { isPlanningApiModule, planningCatalogs, planningDocumentTarget, planningEntryPayload, planningFieldDefaults, planningPayload, planningRecords, planningResource, syncManagedRoadInspection, resetFindingVerification, syncContractorVerification } from "@/lib/pesv/planning-api"
 import { moduleCodes, remoteInventory } from "@/lib/pesv/remote-inventory"
 import { useAuthStore } from "@/store/auth.store"
+import { buildPesvManagementReport } from "@/lib/pesv/management-report"
+import { downloadCorporatePdfBlob } from "@/lib/pdf/safecloud-corporate-pdf"
 import { deletePesv, downloadPesv, pesvBlob, pesvPath, pesvRequest, savePesv, uploadPesvDocument } from "@/services/pesvService"
 import Link from "next/link"
 import { Download, Edit, Eye, FileCheck2, MoreHorizontal, Plus, Search, Trash2, Upload } from "lucide-react"
@@ -409,7 +411,16 @@ export default function PesvPlanningModule({ module }: { module: PesvModule }) {
       if (persist(next)) { setUploadTarget(null); toast.success("Evidencia cargada") }
     } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo leer el archivo") } finally { setUploading(false) }
   }
-  function download(record?: RecordItem) {
+  async function download(record?: RecordItem) {
+    if (module === "improvement" || module === "communications") {
+      try {
+        const params = new URLSearchParams({ ...(year ? { year } : {}), ...(search && !record ? { search } : {}) })
+        await pesvBlob(`${pesvPath(planningResource(record?.kind ?? kind.id))}/export?${params}`)
+        const blob = buildPesvManagementReport({ module, records: record ? [record] : visible, catalogs, companyName: useAuthStore.getState().company?.name ?? "", year: record ? text(record.values.year) : year, individual: !!record })
+        await downloadCorporatePdfBlob(blob, { documentName: record ? text(record.values.name) : config.title }, `pesv-${module}-${record ? text(record.values.year) : year || "todos"}.pdf`)
+      } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo generar el documento") }
+      return
+    }
     if (apiModule && !record && module !== "emergencies" && module !== "managed-roads") {
       const serverStatus = ({ Pendiente: "PENDING", "En ejecución": "IN_PROGRESS", Cumplido: "COMPLETED", Vencido: "OVERDUE", Archivado: "ARCHIVED" } as Record<string, string>)[status] ?? status
       const params = new URLSearchParams({ ...(year ? { year } : {}), ...(search ? { search } : {}), ...(serverStatus ? { status: serverStatus } : {}) })

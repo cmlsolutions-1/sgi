@@ -16,8 +16,10 @@ const resources: Record<string, PesvResource> = {
   "archive-procedure": "archiveProcedures", "archive-record": "archiveRecords", "archive-review": "archiveReviews",
   "statistical-event": "statisticalEvents", "statistical-analysis": "statisticalAnalyses", "loss-matrix": "lossMatrices",
   "audit-procedure": "auditProcedures", "pesv-audit": "pesvAudits", "audit-finding": "auditFindings",
+  "pesv-acpm-format": "improvementAcpm", "communication-mechanism": "communicationMechanisms",
+  "pesv-communication": "quarterlyCommunications", "pesv-feedback": "communicationFeedback",
 }
-export function isPlanningApiModule(module: PesvModule) { return ["objectives", "programs", "work-plan", "training", "behavior", "emergencies", "managed-roads", "journeys", "vehicle-inspections", "change-contractors", "document-retention", "statistics", "audits"].includes(module) }
+export function isPlanningApiModule(module: PesvModule) { return ["objectives", "programs", "work-plan", "training", "behavior", "emergencies", "managed-roads", "journeys", "vehicle-inspections", "change-contractors", "document-retention", "statistics", "audits", "improvement", "communications"].includes(module) }
 const checkAliases: Record<string, Record<string, string>> = {
   "vehicle-inspection": { registration: "transitLicense", technical: "technicalInspection", license: "drivingLicense", identity: "identityDocument", lights: "lightsAndSignals", tires: "tiresAndSpare", fluids: "fluidsAndLevels", belts: "seatBelts", wipers: "windshieldWipers", safetyKit: "safetyEquipment" },
   "contractor-check": { pesv: "contractorPesv", validDocuments: "currentDocuments", training: "pesvTraining", controls: "operationalControls", reporting: "accidentReporting", health: "healthReporting" },
@@ -42,6 +44,7 @@ export async function verificationToken(values: Record<string, unknown>, followU
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 export async function planningDocumentTarget(record: RecordItem, targetId?: string) {
+  if (record.kind === "pesv-feedback" && targetId === "RESPONSE") return { description: "SafeCloud:purpose:RESPONSE" }
   if (record.kind === "audit-finding" && targetId?.startsWith("VERIFICATION:")) {
     const entryId = record.entries.filter(e => e.kind === "FOLLOW_UP").at(-1)?.id
     return { targetId: entryId, description: `SafeCloud:verificacion:${await verificationToken(record.values, entryId)}` }
@@ -67,7 +70,7 @@ export async function planningCatalogs(module: PesvModule, empty: Catalogs): Pro
   return Object.fromEntries(Object.keys(empty).map(key => [key, catalogOptions(remote[key])])) as Catalogs
 }
 function referenceLinks(record: Record<string, unknown>, kind: Kind, catalogs: Catalogs): Record<string, Option[]> {
-  const aliases: Record<string, string[]> = { riskIds: ["risks"], objectiveIds: ["relatedObjectives", "objectives"], responsibleIds: ["responsibles"], policyId: ["policy"], programIds: ["programs"], responsibleId: ["responsible"], personId: ["person"], evaluatorId: ["evaluator"], trainerId: ["trainer"], routeIds: ["routes"], responderIds: ["responders"], trainingIds: ["trainingActivities"], participantIds: ["participants"], planId: ["plan"], protocolId: ["protocol"], roadId: ["road"], workActivityId: ["workActivity"], inspectorId: ["inspector"], affectedIds: ["affectedPeople"], investigationId: ["investigation"], investigatorIds: ["investigators"], investigationIds: ["investigations"], vehicleId: ["vehicle"], vehicleIds: ["vehicles"], vehicleProfileId: ["vehicleProfile"], diagnosisVehicleId: ["diagnosisVehicle"], driverId: ["driver"], driverIds: ["drivers"], supervisorId: ["supervisor"], supervisorIds: ["supervisors"], controllerId: ["controller"], inspectorIds: ["inspectors"], custodianId: ["custodian"], reviewerIds: ["reviewers"], auditorIds: ["auditors"], competencyIds: ["competencies"], procedureId: ["procedure"], auditId: ["audit"], contractorId: ["contractor"], workActivityIds: ["workActivities"] }
+  const aliases: Record<string, string[]> = { mechanismId: ["mechanism"], findingId: ["finding"], riskIds: ["risks"], objectiveIds: ["relatedObjectives", "objectives"], responsibleIds: ["responsibles"], policyId: ["policy"], programIds: ["programs"], responsibleId: ["responsible"], personId: ["person"], evaluatorId: ["evaluator"], trainerId: ["trainer"], routeIds: ["routes"], responderIds: ["responders"], trainingIds: ["trainingActivities"], participantIds: ["participants"], planId: ["plan"], protocolId: ["protocol"], roadId: ["road"], workActivityId: ["workActivity"], inspectorId: ["inspector"], affectedIds: ["affectedPeople"], investigationId: ["investigation"], investigatorIds: ["investigators"], investigationIds: ["investigations"], vehicleId: ["vehicle"], vehicleIds: ["vehicles"], vehicleProfileId: ["vehicleProfile"], diagnosisVehicleId: ["diagnosisVehicle"], driverId: ["driver"], driverIds: ["drivers"], supervisorId: ["supervisor"], supervisorIds: ["supervisors"], controllerId: ["controller"], inspectorIds: ["inspectors"], custodianId: ["custodian"], reviewerIds: ["reviewers"], auditorIds: ["auditors"], competencyIds: ["competencies"], procedureId: ["procedure"], auditId: ["audit"], contractorId: ["contractor"], workActivityIds: ["workActivities"] }
   const links = (record.links ?? {}) as Record<string, unknown>
   return Object.fromEntries(kind.fields.filter(field => field.reference).map(field => {
     const raw = record[field.key], ids = Array.isArray(raw) ? raw.map(String) : raw ? [String(raw)] : []
@@ -89,7 +92,9 @@ export async function planningRecords(module: PesvModule, catalogs: Catalogs): P
     return Promise.all(visible.map(async item => {
       const rawRecord = await getPesv<Record<string, unknown> & { id: string }>(resource, item.id)
       const record: Record<string, unknown> & { id: string } = { ...recordFields(rawRecord, kind), id: rawRecord.id }
-      const [documents, entries] = await Promise.all([listPesvDocuments(resource, item.id), kind.tracking || kind.annualReview || kind.diffusion ? listPesv<Entry>(`${pesvPath(resource, item.id)}/entries`) : []])
+      const embeddedEntries = module === "improvement" || module === "communications"
+      if (embeddedEntries && !Array.isArray(record.entries)) throw new Error("El detalle PESV no incluye sus entradas de proceso")
+      const [documents, entries] = await Promise.all([listPesvDocuments(resource, item.id), embeddedEntries ? record.entries as Entry[] : kind.tracking || kind.annualReview || kind.diffusion ? listPesv<Entry>(`${pesvPath(resource, item.id)}/entries`) : []])
       const orderedEntries = [...entries].sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))
       const token = kind.id === "audit-finding" ? await verificationToken(record, orderedEntries.filter(e => e.kind === "FOLLOW_UP").at(-1)?.id) : ""
       if (token) record.verificationToken = token
@@ -100,7 +105,7 @@ export async function planningRecords(module: PesvModule, catalogs: Catalogs): P
         createdAt: String(record.createdAt), updatedAt: String(record.updatedAt), entries: orderedEntries,
         links: referenceLinks(record, kind, catalogs),
         activities: activitiesOf(record.activities, catalogs),
-        evidence: documents.map(document => ({ id: document.id, name: document.fileName, mime: document.mimeType, uploadedAt: document.uploadedAt, targetId: token && document.description === `SafeCloud:verificacion:${token}` ? `VERIFICATION:${token}` : document.targetId, url: pesvDocumentUrl(resource, record.id, document.id) })),
+        evidence: documents.map(document => ({ id: document.id, name: document.fileName, mime: document.mimeType, uploadedAt: document.uploadedAt, targetId: token && document.description === `SafeCloud:verificacion:${token}` ? `VERIFICATION:${token}` : kind.id === "pesv-feedback" && document.description === "SafeCloud:purpose:RESPONSE" ? "RESPONSE" : document.targetId, url: pesvDocumentUrl(resource, record.id, document.id) })),
         history: history.map(event => {
           const snapshot = event.snapshot && typeof event.snapshot === "object" ? event.snapshot as Record<string, unknown> : null
           const current = kind.id === "program" && snapshot?.current && typeof snapshot.current === "object" ? snapshot.current as Record<string, unknown> : snapshot
@@ -114,6 +119,14 @@ export async function planningRecords(module: PesvModule, catalogs: Catalogs): P
 export function planningPayload(kind: Kind, values: Values, activities: Activity[], catalogs: Catalogs, version?: number) {
   if (kind.id === "objective") return objectivePayload(values, version)
   const payload: Record<string, unknown> = Object.fromEntries(visibleFields(kind, values).filter(field => !field.readOnly).map(field => [field.key, ["number", "year", "money"].includes(field.type ?? "") && values[field.key] !== "" ? Number(values[field.key]) : values[field.key]]))
+  const finalPhase = ["pesv-acpm-format", "communication-mechanism", "pesv-communication", "pesv-feedback"].includes(kind.id)
+  if (kind.id === "pesv-acpm-format" && version === undefined) payload.consecutive = values.consecutive
+  if (kind.id === "pesv-acpm-format") for (const [key, origin] of [["findingId", "Auditoría"], ["investigationId", "Investigación"]]) {
+    if (values.origin === origin) continue
+    if (version === undefined) delete payload[key]
+    else payload[key] = null
+  }
+  if (kind.id === "pesv-communication") payload.quarter = Number(values.quarter)
   if (kind.id === "archive-review" && values.inventorySnapshot) payload.findings = `${values.findings}\n\n--- Inventario SafeCloud ---\n${values.inventorySnapshot}`
   const operational = !["objective", "program", "work-activity", "competency", "training-activity", "procedure", "behavior-evaluation"].includes(kind.id)
   if (operational) for (const field of kind.fields) {
@@ -133,7 +146,7 @@ export function planningPayload(kind: Kind, values: Values, activities: Activity
     payload[`check_${api}`] = payload[`check_${ui}`]
     delete payload[`check_${ui}`]
   }
-  if (version !== undefined) payload[operational || kind.id === "procedure" || kind.id === "behavior-evaluation" ? "recordVersion" : "version"] = version
+  if (version !== undefined) payload[finalPhase ? "version" : operational || kind.id === "procedure" || kind.id === "behavior-evaluation" ? "recordVersion" : "version"] = version
   if (kind.activities) payload.activities = activities.map(activity => {
     const budget = Number(activity.budget)
     if (!String(activity.budget ?? "").trim() || !Number.isFinite(budget) || budget < 0) throw new Error("Ingresa un presupuesto válido mayor o igual a cero para cada actividad del cronograma")

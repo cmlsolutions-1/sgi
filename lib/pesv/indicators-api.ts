@@ -1,7 +1,8 @@
 import { getPesv, listPesv, listPesvDocuments, pesvDocumentUrl, pesvPath, pesvRequest, savePesv, uploadPesvDocument, type PesvResource } from "@/services/pesvService"
-import { catalogOptions, planningCatalogs, planningRecords } from "./planning-api"
+import { catalogOptions, planningCatalogs, planningRecords, valuesOf } from "./planning-api"
 import { pesvModuleCatalog } from "./module-catalog"
-import { text, type Catalogs, type Evidence, type PesvModule, type RecordItem, type Values } from "./planning"
+import { indicatorHistory } from "./history"
+import { configs, text, type Catalogs, type Evidence, type PesvModule, type RecordItem, type Values } from "./planning"
 import { annualReportKind, definitions, emptySheet, initialIndicatorsState, makeAnnualReport, protocolKind, stepNames, type AnnualReport, type CsvReview, type IndicatorDefinition, type IndicatorSheet, type IndicatorsState, type Level, type Measurement, type ReportRow, type StepResult } from "./indicators"
 
 type Row = Record<string, unknown> & { id: string }
@@ -45,7 +46,10 @@ function mapSheet(row: Row, catalogs: Catalogs): IndicatorSheet {
   }
 }
 async function evidence(resource: PesvResource, id: string): Promise<Evidence[]> {
-  return (await listPesvDocuments(resource, id)).map(d => ({ id: d.id, name: d.fileName, mime: d.mimeType, uploadedAt: d.uploadedAt, url: pesvDocumentUrl(resource, id, d.id), ...(d.description.startsWith("SafeCloud:purpose:") ? { targetId: d.description.slice("SafeCloud:purpose:".length) } : d.targetId ? { targetId: d.targetId } : {}) }))
+  return (await listPesvDocuments(resource, id)).map(d => {
+    const purpose = d.purpose ?? d.description.match(/SafeCloud:purpose:(AUDIT|SIGNED|RECEIPT)(?=;|\s|$)/)?.[1]
+    return { id: d.id, name: d.fileName, mime: d.mimeType, uploadedAt: d.uploadedAt, url: pesvDocumentUrl(resource, id, d.id), ...(purpose ? { targetId: purpose } : d.targetId ? { targetId: d.targetId } : {}) }
+  })
 }
 const snapshotSeparator = "\n\n--- Ficha SafeCloud ---\n"
 function mapMeasurement(row: Row, sheets: IndicatorSheet[], remote: ApiDefinition[]): Measurement {
@@ -88,6 +92,20 @@ function mapReview(row: Row, measurements: Measurement[], remote: ApiDefinition[
     measurements: historical, evidence: [], createdAt: str(row.CreatedAt ?? row.createdAt),
   }
 }
+function mapRelatedSnapshot(row: Row, module: "objectives" | "programs"): RecordItem {
+  const kind = configs[module].kinds[0], links = object(row.links)
+  const aliases: Record<string, string[]> = { policyId: ["policy"], responsibleId: ["responsible"], responsibleIds: ["responsibles"], objectiveIds: ["objectives", "relatedObjectives"], riskIds: ["risks"] }
+  return {
+    id: row.id, kind: kind.id, values: valuesOf(row, kind), remoteVersion: Number(row.version), remoteStatus: str(row.status),
+    createdAt: str(row.createdAt ?? row.CreatedAt), updatedAt: str(row.updatedAt ?? row.UpdateAt),
+    links: Object.fromEntries(kind.fields.filter(f => f.reference).map(f => {
+      const related = (aliases[f.key] ?? []).map(key => links[key] ?? row[key]).find(Boolean)
+      return [f.key, catalogOptions(Array.isArray(related) ? related : related ? [related] : [])]
+    })),
+    activities: rows(row.activities).map(a => ({ id: a.id, name: str(a.name), responsibleId: str(a.responsibleId), responsible: str(a.responsibleNameSnapshot ?? object(a.responsible).name ?? a.responsibleId), startDate: str(a.startDate), endDate: str(a.endDate), budget: str(a.budget), status: str(a.status), observations: str(a.observations) })),
+    entries: [], evidence: [], history: [],
+  }
+}
 type ReportApiRow = { id?: string; category: string; label: string; value: string | number | null; source: string; observations?: string }
 export function annualReportPayload(report: AnnualReport) {
   const data: ReportApiRow[] = Object.entries(report.values).map(([key, value]) => ({ category: "ORGANIZATION", label: key, value: text(value), source: "SafeCloud" }))
@@ -95,8 +113,6 @@ export function annualReportPayload(report: AnnualReport) {
   for (const group of ["objectives", "nextObjectives", "programs", "nextPrograms"] as const) {
     data.push({ category: "RELATED_RECORDS", label: group, value: JSON.stringify(report[group]), source: "SafeCloud" })
   }
-  const pendingSteps = report.steps.filter(s => !s.observations.trim())
-  if (pendingSteps.length) throw new Error(`El backend todavía exige observaciones en los pasos ${pendingSteps.map(s => s.step).join(", ")}, incluso para guardar un borrador.`)
   return { year: Number(report.values.year), level: report.values.level, status: "DRAFT" as const, rows: data, steps: report.steps.map(s => ({ step: String(s.step), status: s.status, observations: s.observations })) }
 }
 function mapReport(row: Row, measurements: Measurement[], reviews: CsvReview[], remote: ApiDefinition[]): AnnualReport {
@@ -109,6 +125,8 @@ function mapReport(row: Row, measurements: Measurement[], reviews: CsvReview[], 
     return typeof found?.value === "string" ? JSON.parse(found.value) as T : fallback
   }
   const inventory = (group: string): ReportRow[] => data.filter(r => r.category === group).map(r => ({ id: r.id, label: str(r.label), category: str(r.source), count: Number(r.value) }))
+  const related = (key: string, module: "objectives" | "programs"): RecordItem[] => Array.isArray(snapshot[key])
+    ? rows(snapshot[key]).map(r => mapRelatedSnapshot(r, module)) : parsed("RELATED_RECORDS", key, [])
   const native = Array.isArray(snapshot.measurements) && (rows(snapshot.measurements).length > 0 || Boolean(snapshot.capturedAt)) && rows(snapshot.measurements).every(m => m.numerator !== undefined && object(object(m.links).sheet).sourceReliability !== undefined)
   const historicalMeasurements = native ? rows(snapshot.measurements).map(m => mapMeasurement(m, [], remote)) : parsed("SNAPSHOT", "measurements", rows(snapshot.measurements).map(m => measurements.find(item => item.id === m.id)).filter((m): m is Measurement => Boolean(m)))
   const historicalReviews = native && Array.isArray(snapshot.reviews) ? rows(snapshot.reviews).map(r => mapReview(r, historicalMeasurements, remote)) : parsed("SNAPSHOT", "reviews", rows(snapshot.reviews).map(r => reviews.find(item => item.id === r.id)).filter((r): r is CsvReview => Boolean(r)))
@@ -122,7 +140,7 @@ function mapReport(row: Row, measurements: Measurement[], reviews: CsvReview[], 
     steps: rows(row.steps).map(s => ({ step: Number(s.step), status: str(s.status) as StepResult["status"], observations: str(s.observations) })),
     measurements: historicalMeasurements,
     reviews: historicalReviews,
-    objectives: parsed("RELATED_RECORDS", "objectives", []), nextObjectives: parsed("RELATED_RECORDS", "nextObjectives", []), programs: parsed("RELATED_RECORDS", "programs", []), nextPrograms: parsed("RELATED_RECORDS", "nextPrograms", []),
+    objectives: related("objectives", "objectives"), nextObjectives: related("nextObjectives", "objectives"), programs: related("programs", "programs"), nextPrograms: related("nextPrograms", "programs"),
     evidence: [], createdAt: str(row.CreatedAt ?? row.createdAt),
     presentations: rows(row.presentations).map(p => ({ date: str(p.date), authority: str(p.audience), reference: str(p.title), at: str(p.createdAt) })),
   }
@@ -147,7 +165,8 @@ export async function loadApiIndicators(catalogs: Catalogs) {
   const reportDetails = await Promise.all(reportRows.filter(alive).map(row => getPesv<Row>("indicatorReports", row.id)))
   const reports = await Promise.all(reportDetails.map(async row => ({ ...mapReport(row, measurements, reviews, remoteDefinitions), evidence: await evidence("indicatorReports", row.id) })))
   const protocolEvidence = protocol.id ? await evidence("indicatorProtocols", protocol.id) : []
-  const history = [protocol, ...sheetDetails, ...measurementDetails, ...reviewDetails, ...reportDetails].flatMap(row => rows(row.history).map(h => ({ at: str(h.createdAt), event: str(h.event), details: JSON.stringify(h.snapshot ?? {}) }))).sort((a, b) => a.at.localeCompare(b.at))
+  const groups = [{ scope: "protocol", records: [protocol] }, { scope: "sheet", records: sheetDetails }, { scope: "measurement", records: measurementDetails }, { scope: "review", records: reviewDetails }, { scope: "report", records: reportDetails }] as const
+  const history = groups.flatMap(({ scope, records }) => records.flatMap(row => rows(row.history).map(h => ({ at: str(h.createdAt), ...indicatorHistory(scope, str(h.event), h.snapshot, row) })))).sort((a, b) => a.at.localeCompare(b.at))
   const state: IndicatorsState = {
     ...emptyApiIndicators(), protocol: decodeProtocol(protocol.measurementProtocol), level: (protocol.level || "Básico") as Level,
     rateConstant: protocol.id ? Number(protocol.rateConstant) : 5000000, costMethod: protocol.costMethod === "PRODUCT" ? "PRODUCT" : "SUM",
@@ -170,7 +189,6 @@ export async function saveApiSheet(sheet: IndicatorSheet, remote: ApiDefinition[
   const definition = definitions.find(d => d.id === sheet.id)!
   assertIndicatorDefinition(definition, remote)
   const { remoteId, remoteVersion, workActivityNames, id, year, ...fields } = sheet
-  if (!sheet.workActivityIds.length) throw new Error("El backend exige al menos una actividad del plan de trabajo en la ficha")
   return savePesv("indicatorSheets", { ...fields, indicatorId: ids[id], year: Number(year), ...(remoteId ? { version: remoteVersion } : {}) }, remoteId)
 }
 export async function saveApiMeasurement(measurement: Measurement, remote: ApiDefinition[], previous?: Measurement) {
@@ -191,6 +209,15 @@ export async function saveApiProtocol(state: Pick<IndicatorsState, "level" | "ra
 }
 export async function uploadIndicatorEvidence(scope: "protocol" | "measurement" | "review" | "report", id: string, file: File, purpose?: string) {
   if (!id) throw new Error("Guarda primero el protocolo antes de cargar su evidencia")
+  if (scope === "report" && purpose === "SIGNED" && file.type !== "application/pdf") throw new Error("Carga el documento firmado en PDF, conservando el corte del reporte descargado.")
+  if (scope === "report" && purpose === "RECEIPT") {
+    const current = await getPesv<Row>("indicatorReports", id)
+    if (current.status === "DRAFT") {
+      const version = Number(current.version)
+      if (!Number.isInteger(version) || version < 1) throw new Error("Actualiza el reporte antes de cargar la radicación")
+      await savePesv("indicatorReports", { status: "CLOSED", version }, id)
+    } else if (current.status !== "CLOSED") throw new Error("El reporte debe estar cerrado antes de cargar la radicación")
+  }
   const resource = scope === "protocol" ? "indicatorProtocols" : scope === "measurement" ? "indicatorMeasurements" : scope === "review" ? "indicatorReviews" : "indicatorReports"
   await uploadPesvDocument(resource, id, file, purpose ? `SafeCloud:purpose:${purpose}` : "")
 }

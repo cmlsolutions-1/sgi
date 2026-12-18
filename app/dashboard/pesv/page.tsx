@@ -65,6 +65,8 @@ const moduleEndpoints: Record<string, string | string[]> = {
   PESV_STATISTICS: [pesvResources.statisticalEvents, pesvResources.statisticalAnalyses, pesvResources.lossMatrices],
   PESV_AUDITS: [pesvResources.auditProcedures, pesvResources.pesvAudits, pesvResources.auditFindings],
   PESV_INDICATORS: [pesvResources.indicatorSheets, pesvResources.indicatorMeasurements, pesvResources.indicatorReviews, pesvResources.indicatorReports],
+  PESV_IMPROVEMENT: pesvResources.improvementAcpm,
+  PESV_COMMUNICATIONS: [pesvResources.communicationMechanisms, pesvResources.quarterlyCommunications, pesvResources.communicationFeedback],
 }
 const stateLabel: Record<ModuleState, string> = {
   unavailable: "No disponible",
