@@ -26,7 +26,7 @@ import type {
   InitialEvaluationSummary, UpsertInitialEvaluationDto,
 } from "@/types/manager/initial-evaluation"
 
-type Answer = { compliance: Compliance; observation: string }
+type Answer = { compliance: Compliance | ""; observation: string }
 type EvaluationForm = { name: string; year: string; date: string; company: string; responsible: string; observations: string }
 type Preview = { document: InitialEvaluationDocument; url: string; mimeType: string }
 const currentYear = new Date().getFullYear()
@@ -38,7 +38,8 @@ const formatNumber = (value: number) => new Intl.NumberFormat("es-CO", { maximum
 const formatDate = (value?: string | null) => value?.slice(0, 10) || "No registrada"
 function fileSize(size: number) { return size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1048576).toFixed(1)} MB` }
 function statusLabel(status: InitialEvaluation["status"]) { return status === "COMPLETED" ? "Completada" : status === "SIGNED" ? "Firmada" : status === "INACTIVE" ? "Inactiva" : "Borrador" }
-function defaultAnswers(items: StandardItem[]): Record<string, Answer> { return Object.fromEntries(items.map((item) => [item.id, { compliance: "DOES_NOT_COMPLY", observation: "" }])) }
+function isCompliance(value: unknown): value is Compliance { return value === "COMPLIES" || value === "DOES_NOT_COMPLY" || value === "NOT_APPLICABLE" }
+function defaultAnswers(items: StandardItem[]): Record<string, Answer> { return Object.fromEntries(items.map((item) => [item.id, { compliance: "", observation: "" }])) }
 function normalizeStandardItems(catalog: StandardItem[]): StandardItem[] {
   const seenIds = new Set<string>()
   const seenCodes = new Set<string>()
@@ -54,7 +55,7 @@ function normalizeStandardItems(catalog: StandardItem[]): StandardItem[] {
 }
 function answersFromDetail(detail: InitialEvaluationDetail, items: StandardItem[]) {
   const answers = defaultAnswers(items)
-  detail.answers.forEach((answer) => { answers[answer.standardItemId] = { compliance: answer.compliance, observation: answer.observation ?? "" } })
+  detail.answers.forEach((answer) => { answers[answer.standardItemId] = { compliance: isCompliance(answer.compliance) ? answer.compliance : "", observation: answer.observation ?? "" } })
   return answers
 }
 
@@ -83,7 +84,8 @@ function EvaluationDialog({ open, evaluation, items, companyName, onClose, onSav
     const term = query.trim().toLowerCase(); if (!term) return items
     return items.filter((item) => [item.code, item.cycle, item.standard, item.standardItem, item.appliesModule].some((value) => value.toLowerCase().includes(term)))
   }, [items, query])
-  function patchAnswer(id: string, patch: Partial<Answer>) { setAnswers((current) => ({ ...current, [id]: { ...(current[id] ?? { compliance: "DOES_NOT_COMPLY", observation: "" }), ...patch } })) }
+  const pendingCount = items.filter(item => !isCompliance(answers[item.id]?.compliance)).length
+  function patchAnswer(id: string, patch: Partial<Answer>) { setAnswers((current) => ({ ...current, [id]: { ...(current[id] ?? { compliance: "", observation: "" }), ...patch } })) }
   async function submit(event: FormEvent) {
     event.preventDefault(); const year = Number(form.year)
     if (!form.name.trim()) return toast.error("Ingresa el nombre de la evaluación")
@@ -91,6 +93,7 @@ function EvaluationDialog({ open, evaluation, items, companyName, onClose, onSav
     if (!form.date) return toast.error("Selecciona la fecha")
     if (!form.responsible.trim()) return toast.error("Ingresa el responsable")
     if (!items.length) return toast.error("No se cargó el catálogo de estándares")
+    if (pendingCount) return toast.error(`Debes calificar todas las filas. Faltan ${pendingCount} por diligenciar.`)
     try { setSaving(true); await onSave(form, answers, evaluation?.id); onClose() } catch {} finally { setSaving(false) }
   }
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -119,7 +122,7 @@ function EvaluationDialog({ open, evaluation, items, companyName, onClose, onSav
               </tr>
             </thead>
             <tbody>{filtered.map((item) => {
-              const answer = answers[item.id] ?? { compliance: "DOES_NOT_COMPLY", observation: "" }
+              const answer = answers[item.id] ?? { compliance: "", observation: "" }
               return <tr key={item.id} className="group align-top">
                 <td className="w-24 min-w-24 border-b bg-white px-3 py-3 text-muted-foreground group-hover:bg-slate-50 xl:sticky xl:left-0 xl:z-10">{item.cycle}</td>
                 <td className="w-44 min-w-44 border-b bg-white px-3 py-3 text-muted-foreground group-hover:bg-slate-50 xl:sticky xl:left-24 xl:z-10">{item.standard}</td>
@@ -127,14 +130,14 @@ function EvaluationDialog({ open, evaluation, items, companyName, onClose, onSav
                 <td className="min-w-24 border-b px-3 py-3">{formatNumber(item.value)}</td>
                 <td className="min-w-32 border-b px-3 py-3">{formatNumber(item.percentageWeight)}%</td>
                 <td className="min-w-32 border-b px-3 py-3">{formatNumber(item.possibleScore)}</td>
-                <td className="w-44 min-w-44 border-b bg-white px-3 py-3 group-hover:bg-slate-50 xl:sticky xl:right-56 xl:z-10 xl:shadow-[-6px_0_8px_-8px_rgba(15,23,42,0.45)]"><select className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm shadow-sm" value={answer.compliance} onChange={(e) => patchAnswer(item.id, { compliance: e.target.value as Compliance })}><option value="COMPLIES">Cumple totalmente</option><option value="DOES_NOT_COMPLY">No cumple</option><option value="NOT_APPLICABLE">No aplica</option></select></td>
-                <td className="w-56 min-w-56 border-b bg-white px-3 py-3 group-hover:bg-slate-50 xl:sticky xl:right-0 xl:z-20"><Input maxLength={4000} value={answer.observation} onChange={(e) => patchAnswer(item.id, { observation: e.target.value })} placeholder="Opcional" /></td>
+                <td className="w-44 min-w-44 border-b bg-white px-3 py-3 group-hover:bg-slate-50 xl:sticky xl:right-56 xl:z-10 xl:shadow-[-6px_0_8px_-8px_rgba(15,23,42,0.45)]"><select aria-label={`Calificación ${item.code}`} required className={`h-10 w-full rounded-md border bg-white px-3 text-sm shadow-sm ${answer.compliance ? "border-slate-300" : "border-amber-400 text-amber-900"}`} value={answer.compliance} onChange={(e) => patchAnswer(item.id, { compliance: e.target.value as Compliance | "" })}><option value="" disabled>Por diligenciar</option><option value="COMPLIES">Cumple totalmente</option><option value="DOES_NOT_COMPLY">No cumple</option><option value="NOT_APPLICABLE">No aplica</option></select></td>
+                <td className="w-56 min-w-56 border-b bg-white px-3 py-3 group-hover:bg-slate-50 xl:sticky xl:right-0 xl:z-20"><Input aria-label={`Observación ${item.code}`} maxLength={4000} value={answer.observation} onChange={(e) => patchAnswer(item.id, { observation: e.target.value })} placeholder="Opcional" /></td>
               </tr>
             })}</tbody>
           </table>
         </div>
       </section>
-    </div><DialogFooter className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 sm:px-6"><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancelar</Button><Button type="submit" className="gap-2" disabled={saving}><ClipboardList className="h-4 w-4" />{saving ? "Guardando..." : evaluation ? "Guardar cambios" : "Crear evaluación"}</Button></DialogFooter></form>
+    </div><DialogFooter className="shrink-0 flex-col flex-wrap items-stretch border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:px-6"><p role="status" className={`mr-auto text-sm ${pendingCount ? "text-amber-800" : "text-emerald-700"}`}>{items.length - pendingCount} de {items.length} filas diligenciadas{pendingCount > 0 && ` · ${pendingCount} pendientes`}</p><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancelar</Button><Button type="submit" className="gap-2" disabled={saving || !items.length || pendingCount > 0}><ClipboardList className="h-4 w-4" />{saving ? "Guardando..." : evaluation ? "Guardar cambios" : "Crear evaluación"}</Button></DialogFooter></form>
     </DialogContent>
   </Dialog>
 }
@@ -158,7 +161,23 @@ export default function InitialEvaluationPage() {
   async function loadData() { setLoading(true); try { const [catalog, list, totals] = await Promise.all([listInitialEvaluationStandardItems(), listInitialEvaluations({ limit: 100 }), getInitialEvaluationSummary()]); setItems(normalizeStandardItems(catalog)); setEvaluations(list.items); setSummary(totals) } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo cargar la evaluación inicial") } finally { setLoading(false) } }
   useEffect(() => { void loadData() }, []); useEffect(() => () => { if (preview?.url) URL.revokeObjectURL(preview.url) }, [preview?.url])
   const filtered = useMemo(() => { const q = search.trim().toLowerCase(); return evaluations.filter((evaluation) => !q || [evaluation.name, evaluation.company.name, evaluation.responsible, String(evaluation.year)].some((value) => value.toLowerCase().includes(q))) }, [evaluations, search])
-  async function save(form: EvaluationForm, answers: Record<string, Answer>, id?: string) { const payload: UpsertInitialEvaluationDto = { name: form.name.trim(), year: Number(form.year), date: form.date, responsible: form.responsible.trim(), observations: form.observations.trim() || undefined, answers: items.map((item) => ({ standardItemId: item.id, compliance: answers[item.id]?.compliance ?? "DOES_NOT_COMPLY", observation: answers[item.id]?.observation.trim() || undefined })) }; try { if (id) { await updateInitialEvaluation(id, payload); toast.success("Evaluación inicial actualizada") } else { await createInitialEvaluation(payload); toast.success("Evaluación inicial creada") } await loadData() } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo guardar la evaluación"); throw error } }
+  async function save(form: EvaluationForm, answers: Record<string, Answer>, id?: string) {
+    try {
+      if (!items.length) throw new Error("No se cargó el catálogo de estándares")
+      const payload: UpsertInitialEvaluationDto = {
+        name: form.name.trim(), year: Number(form.year), date: form.date,
+        responsible: form.responsible.trim(), observations: form.observations.trim() || undefined,
+        answers: items.map(item => {
+          const answer = answers[item.id]
+          if (!isCompliance(answer?.compliance)) throw new Error(`Diligencia la calificación del ítem ${item.code}`)
+          return { standardItemId: item.id, compliance: answer.compliance, observation: answer.observation.trim() || undefined }
+        }),
+      }
+      if (id) { await updateInitialEvaluation(id, payload); toast.success("Evaluación inicial actualizada") }
+      else { await createInitialEvaluation(payload); toast.success("Evaluación inicial creada") }
+      await loadData()
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo guardar la evaluación"); throw error }
+  }
   async function openEdit(evaluation: InitialEvaluation) { try { setEditing(await getInitialEvaluation(evaluation.id)); setOpen(true) } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo cargar la evaluación") } }
   async function openDetail(evaluation: InitialEvaluation) { try { const [full, found, docs] = await Promise.all([getInitialEvaluation(evaluation.id), listInitialEvaluationFindings(evaluation.id), listInitialEvaluationDocuments(evaluation.id)]); setDetail(full); setFindings(found); setDocuments(docs) } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo cargar el detalle") } }
   async function downloadPdf(evaluation: InitialEvaluation) { try { const blob = await downloadInitialEvaluationPdf(evaluation.id); await downloadCorporatePdfBlob(blob, { documentName: "Evaluación Inicial SG-SST" }, `evaluacion-inicial-${evaluation.year}.pdf`) } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo descargar la evaluación") } }

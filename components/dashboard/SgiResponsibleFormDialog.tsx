@@ -1,15 +1,14 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Download, ExternalLink, Eye, FileText, Loader2, Trash2, Upload } from "lucide-react"
+import { Download, FileText, ShieldCheck, UserCheck } from "lucide-react"
+import type { SessionCompany } from "@/store/auth.store"
 import { toast } from "sonner"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
 import { createSafeCloudPdf } from "@/lib/pdf/safecloud-pdf-style"
 
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
-  Dialog,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -19,15 +18,8 @@ import { SafeCloudFormDrawerAdapter } from "@/components/ui/safecloud-form-drawe
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import {
-  deleteSgiResponsibleDocument,
-  downloadEmployeeDocumentFile,
-  listSgiResponsibleDocuments,
-  uploadSgiResponsibleDocument,
-} from "@/services/employeeService"
 import type {
   Employee,
-  EmployeeDocument,
   EmployeeSgiResponsible,
   UpsertEmployeeSgiResponsibleDto,
 } from "@/types/manager/employee"
@@ -38,6 +30,9 @@ interface SgiResponsibleFormDialogProps {
   responsible?: EmployeeSgiResponsible | null
   onOpenChange: (open: boolean) => void
   onSave: (data: UpsertEmployeeSgiResponsibleDto) => Promise<void>
+  company: SessionCompany | null
+  companyLoading: boolean
+  companyError: string
 }
 
 const SGI_RESPONSIBLE_RESPONSIBILITIES = [
@@ -47,8 +42,6 @@ const SGI_RESPONSIBLE_RESPONSIBILITIES = [
   "Realizar asesoría y acompañamiento en actividades de registro.",
   "Entrenar a los comités del SG-SST.",
 ]
-
-const SGI_RESPONSIBLE_DOCUMENT_TYPE = "SGI_RESPONSIBLE"
 
 const dayNames: Record<number, string> = {
   1: "uno",
@@ -111,89 +104,31 @@ function safeFilename(value: string) {
     .replace(/^_+|_+$/g, "")
 }
 
-function formatFileSize(size?: number | null) {
-  if (!size) return "Tamano no disponible"
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function canEmbedPreview(mimeType: string) {
-  return mimeType.startsWith("application/pdf") || mimeType.startsWith("image/")
-}
-
-type DocumentPreviewState = {
-  document: EmployeeDocument
-  url: string
-  mimeType: string
-}
-
 export function SgiResponsibleFormDialog({
   employees,
   open,
   responsible,
   onOpenChange,
   onSave,
+  company,
+  companyLoading,
+  companyError,
 }: SgiResponsibleFormDialogProps) {
   const [employeeId, setEmployeeId] = useState("")
   const [signatureDate, setSignatureDate] = useState("")
-  const [companyName, setCompanyName] = useState("")
+  const companyName = company?.name ?? ""
   const [legalRepresentativeName, setLegalRepresentativeName] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [documents, setDocuments] = useState<EmployeeDocument[]>([])
-  const [documentsLoading, setDocumentsLoading] = useState(false)
-  const [uploadingDocument, setUploadingDocument] = useState(false)
-  const [documentFile, setDocumentFile] = useState<File | null>(null)
-  const [documentConfirmed, setDocumentConfirmed] = useState(true)
-  const [preview, setPreview] = useState<DocumentPreviewState | null>(null)
-  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null)
+
   const selectedEmployee = employees.find((employee) => employee.id === employeeId)
   const responsibleName = getEmployeeFullName(selectedEmployee ?? responsible?.employee)
 
   useEffect(() => {
-    return () => {
-      setPreview((current) => {
-        if (current?.url) URL.revokeObjectURL(current.url)
-        return null
-      })
-    }
-  }, [])
-
-  useEffect(() => {
     if (!open) return
-
     setEmployeeId(responsible?.employeeId ?? "")
     setSignatureDate(responsible?.signatureDate ? responsible.signatureDate.slice(0, 10) : "")
-    setCompanyName(window.localStorage.getItem("sgiResponsibleCompanyName") ?? "")
-    setLegalRepresentativeName(window.localStorage.getItem("sgiResponsibleLegalRepresentativeName") ?? "")
-  }, [open, responsible])
-
-  useEffect(() => {
-    if (!open || !responsible?.id) {
-      setDocuments([])
-      return
-    }
-
-    let mounted = true
-
-    async function loadDocuments() {
-      setDocumentsLoading(true)
-      try {
-        const data = await listSgiResponsibleDocuments()
-        if (mounted) setDocuments(data)
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "No se pudo cargar los documentos del responsable SG-SST")
-      } finally {
-        if (mounted) setDocumentsLoading(false)
-      }
-    }
-
-    loadDocuments()
-
-    return () => {
-      mounted = false
-    }
-  }, [open, responsible?.id])
+    setLegalRepresentativeName(company?.id ? window.localStorage.getItem(`sgiResponsible:${company.id}:legalRepresentativeName`) ?? "" : "")
+  }, [open, responsible, company?.id])
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -212,14 +147,14 @@ export function SgiResponsibleFormDialog({
     }
   }
 
-  function handleDownloadDesignation() {
+  async function handleDownloadDesignation() {
     if (!employeeId || !responsibleName || !signatureDate || !companyName.trim() || !legalRepresentativeName.trim()) {
       toast.error("Completa empresa, responsable, fecha de firma y representante legal")
       return
     }
 
-    window.localStorage.setItem("sgiResponsibleCompanyName", companyName.trim())
-    window.localStorage.setItem("sgiResponsibleLegalRepresentativeName", legalRepresentativeName.trim())
+    if (company?.id) window.localStorage.setItem(`sgiResponsible:${company.id}:legalRepresentativeName`, legalRepresentativeName.trim())
+    const companyNit = company?.nit?.trim() || ""
 
     const doc = createSafeCloudPdf()
     const marginX = 22
@@ -254,6 +189,12 @@ export function SgiResponsibleFormDialog({
 
     y += 10
     doc.setFont("helvetica", "normal")
+    if (!companyNit) {
+      doc.setTextColor(160, 85, 10)
+      addWrappedText("BORRADOR - NIT de la empresa pendiente de verificacion. No corresponde a una designacion definitiva.", { fontSize: 10, lineHeight: 6 })
+      doc.setTextColor(0, 0, 0)
+      y += 6
+    }
     addWrappedText(
       "El presente documento tiene como proposito oficializar el nombramiento del responsable del diseno y planeacion del Sistema de Gestion de Seguridad y Salud en el Trabajo al interior de la empresa como cumplimiento del Sistema de Gestion de Seguridad y Salud en el Trabajo bajo la normativa del Decreto 1072 del 2015 y la Resolucion 0312 de 2019.",
       { lineHeight: 6.5 },
@@ -306,77 +247,11 @@ export function SgiResponsibleFormDialog({
     doc.text("REPRESENTANTE LEGAL", leftX, y)
     doc.text(getEmployeePosition(selectedEmployee).toUpperCase(), rightX, y)
 
-    void saveCorporatePdf(doc, { documentName: "Designación de Responsable del SGI" }, `designacion-responsable-sgi-${safeFilename(responsibleName || "responsable")}.pdf`)
-    toast.success("Documento de designacion generado")
+    await saveCorporatePdf(doc, { documentName: "Designación de Responsable SG-SST", companyName, nit: companyNit || "Pendiente de verificación", ...(!companyNit ? { version: "BORRADOR" } : {}) }, `${!companyNit ? "borrador-" : ""}designacion-responsable-sgi-${safeFilename(responsibleName || "responsable")}.pdf`)
+    toast.success(companyNit ? "Documento de designación generado" : "Borrador generado con NIT pendiente de verificación")
   }
 
-  async function handleUploadDocument() {
-    if (!responsible?.id) {
-      toast.error("Primero guarda el responsable SG-SST")
-      return
-    }
 
-    if (!documentFile) {
-      toast.error("Selecciona un archivo para subir")
-      return
-    }
-
-    setUploadingDocument(true)
-    try {
-      await uploadSgiResponsibleDocument({
-        file: documentFile,
-        type: SGI_RESPONSIBLE_DOCUMENT_TYPE,
-        isConfirmed: documentConfirmed,
-      })
-      setDocumentFile(null)
-      const data = await listSgiResponsibleDocuments()
-      setDocuments(data)
-      toast.success("Documento del responsable SG-SST subido correctamente")
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "No se pudo subir el documento")
-    } finally {
-      setUploadingDocument(false)
-    }
-  }
-
-  async function handleDeleteDocument(documentId: string) {
-    try {
-      await deleteSgiResponsibleDocument(documentId)
-      setDocuments((current) => current.filter((document) => document.id !== documentId))
-      toast.success("Documento eliminado correctamente")
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "No se pudo eliminar el documento")
-    }
-  }
-
-  async function handleViewDocument(document: EmployeeDocument) {
-    if (!document.downloadUrl) return
-
-    setPreviewLoadingId(document.id)
-    try {
-      const blob = await downloadEmployeeDocumentFile(document.downloadUrl)
-      const url = URL.createObjectURL(blob)
-      setPreview((current) => {
-        if (current?.url) URL.revokeObjectURL(current.url)
-        return {
-          document,
-          url,
-          mimeType: blob.type || document.mimeType || "",
-        }
-      })
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "No se pudo abrir el documento")
-    } finally {
-      setPreviewLoadingId(null)
-    }
-  }
-
-  function closePreview() {
-    setPreview((current) => {
-      if (current?.url) URL.revokeObjectURL(current.url)
-      return null
-    })
-  }
 
   return (
     <>
@@ -384,23 +259,17 @@ export function SgiResponsibleFormDialog({
       <DialogContent className="bg-card border-border max-w-2xl max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Asignar Responsable SG-SST</DialogTitle>
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100 text-blue-700"><ShieldCheck className="h-5 w-5" /></div>
+            <DialogTitle>{responsible ? "Actualizar Responsable SG-SST" : "Asignar Responsable SG-SST"}</DialogTitle>
+            <p className="text-sm text-muted-foreground">{companyName}</p>
           </DialogHeader>
 
-          <div className="grid gap-4 py-4">
-            {responsible?.employee && (
-              <div className="rounded-lg border border-border bg-secondary/40 p-3 text-sm">
-                <p className="font-medium">
-                  Responsable actual: {responsible.employee.name} {responsible.employee.lastName}
-                </p>
-                <p className="text-muted-foreground">{responsible.employee.email || responsible.employee.phone}</p>
-              </div>
-            )}
-
+          <div className="grid gap-5 py-5">
+            <h3 className="flex items-center gap-2 border-b border-border pb-3 text-sm font-semibold"><UserCheck className="h-4 w-4 text-blue-600" />Asignación</h3>
             <div className="grid gap-2">
               <Label>Funcionario responsable</Label>
               <Select value={employeeId} onValueChange={setEmployeeId}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Funcionario responsable">
                   <SelectValue placeholder="Selecciona un funcionario" />
                 </SelectTrigger>
                 <SelectContent>
@@ -424,16 +293,11 @@ export function SgiResponsibleFormDialog({
               />
             </div>
 
-            <div className="rounded-lg border border-border bg-secondary/20 p-4">
-              <div className="mb-4">
-                <h3 className="flex items-center gap-2 text-sm font-medium">
-                  <FileText className="h-4 w-4" />
-                  Designacion del responsable SG-SST
+            <section className="space-y-4 border-t border-border pt-5">
+                <h3 className="flex items-center gap-2 text-sm font-semibold">
+                  <FileText className="h-4 w-4 text-blue-600" />
+                  Documento de designación
                 </h3>
-                <p className="text-xs text-muted-foreground">
-                  Diligencia el documento en linea y descargalo listo para imprimir y firmar.
-                </p>
-              </div>
 
               <div className="grid gap-3">
                 <div className="grid gap-2">
@@ -441,9 +305,14 @@ export function SgiResponsibleFormDialog({
                   <Input
                     id="sgi-company-name"
                     value={companyName}
-                    onChange={(event) => setCompanyName(event.target.value)}
-                    placeholder="Ej: Empresa S.A.S."
+                    readOnly
+                    placeholder="Empresa de la sesión"
                   />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="sgi-company-nit">NIT</Label>
+                  <Input id="sgi-company-nit" value={company?.nit ?? ""} readOnly placeholder={companyLoading ? "Consultando empresa..." : "NIT no disponible"} />
+                  {companyError && <p role="status" className="text-xs text-amber-700">{companyError}</p>}
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="sgi-responsible-name">Nombre del responsable</Label>
@@ -459,103 +328,13 @@ export function SgiResponsibleFormDialog({
                   />
                 </div>
 
-                <Button type="button" variant="outline" className="gap-2 justify-self-start" onClick={handleDownloadDesignation}>
+                <Button type="button" className="gap-2 justify-self-start" onClick={handleDownloadDesignation}>
                   <Download className="h-4 w-4" />
-                  Descargar documento para firma
+                  {company?.nit ? "Descargar documento para firma" : "Descargar borrador"}
                 </Button>
               </div>
-            </div>
+            </section>
 
-            {responsible?.id && (
-              <div className="rounded-lg border border-dashed border-border bg-secondary/20 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="flex items-center gap-2 text-sm font-medium">
-                      <FileText className="h-4 w-4" />
-                      Documentos del responsable SG-SST
-                    </h3>
-                    <p className="text-xs text-muted-foreground">Sube el soporte despues de asignar el responsable.</p>
-                  </div>
-                  {documentsLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-                </div>
-
-                <div className="mt-4 grid gap-3">
-                  <div className="grid gap-2">
-                    <Label>Archivo</Label>
-                    <Input
-                      type="file"
-                      onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)}
-                      disabled={uploadingDocument}
-                    />
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-                    <label className="flex h-10 items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={documentConfirmed}
-                        onCheckedChange={(checked) => setDocumentConfirmed(checked === true)}
-                        disabled={uploadingDocument}
-                      />
-                      Confirmado
-                    </label>
-                    <Button type="button" size="sm" className="gap-2" disabled={uploadingDocument} onClick={handleUploadDocument}>
-                      {uploadingDocument ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                      Subir
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="mt-4 space-y-2">
-                  {documents.length === 0 && !documentsLoading ? (
-                    <p className="rounded-md bg-background/70 px-3 py-2 text-xs text-muted-foreground">
-                      Sin documentos cargados.
-                    </p>
-                  ) : (
-                    documents.map((document) => (
-                      <div
-                        key={document.id}
-                        className="flex flex-col gap-2 rounded-md bg-background/80 px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{document.originalName || "Documento"}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {formatFileSize(document.size)} - {document.isConfirmed ? "Confirmado" : "Pendiente"}
-                          </p>
-                        </div>
-                        <div className="flex gap-2">
-                          {document.downloadUrl && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="gap-2"
-                              onClick={() => handleViewDocument(document)}
-                              disabled={previewLoadingId === document.id}
-                            >
-                              {previewLoadingId === document.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Eye className="h-4 w-4" />
-                              )}
-                              {previewLoadingId === document.id ? "Cargando" : "Ver"}
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="sm"
-                            className="gap-2"
-                            onClick={() => handleDeleteDocument(document.id)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            Eliminar
-                          </Button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
           </div>
 
           <DialogFooter>
@@ -570,63 +349,6 @@ export function SgiResponsibleFormDialog({
       </DialogContent>
 
       </SafeCloudFormDrawerAdapter>
-
-      <Dialog open={Boolean(preview)} onOpenChange={(open) => !open && closePreview()}>
-        <DialogContent className="flex max-h-[90dvh] w-[calc(100vw-2rem)] max-w-5xl flex-col bg-card p-0">
-          <DialogHeader className="border-b border-border px-4 py-3">
-            <DialogTitle className="truncate text-base">
-              {preview?.document.originalName || "Documento"}
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="min-h-0 flex-1 p-4">
-            {preview && canEmbedPreview(preview.mimeType) ? (
-              preview.mimeType.startsWith("image/") ? (
-                <div className="flex max-h-[70dvh] items-center justify-center overflow-auto rounded-md bg-secondary/40 p-2">
-                  <img
-                    src={preview.url}
-                    alt={preview.document.originalName || "Documento"}
-                    className="max-h-[68dvh] max-w-full rounded-md object-contain"
-                  />
-                </div>
-              ) : (
-                <iframe
-                  title={preview.document.originalName || "Documento"}
-                  src={preview.url}
-                  className="h-[70dvh] w-full rounded-md border border-border bg-white"
-                />
-              )
-            ) : (
-              <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border bg-secondary/30 p-6 text-center">
-                <FileText className="h-10 w-10 text-muted-foreground" />
-                <div>
-                  <p className="font-medium">Vista previa no disponible</p>
-                  <p className="text-sm text-muted-foreground">
-                    Este archivo se puede abrir o descargar desde una pestana nueva.
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <DialogFooter className="border-t border-border px-4 py-3">
-            {preview && (
-              <Button
-                type="button"
-                variant="outline"
-                className="gap-2"
-                onClick={() => window.open(preview.url, "_blank", "noopener,noreferrer")}
-              >
-                <ExternalLink className="h-4 w-4" />
-                Abrir en pestaña
-              </Button>
-            )}
-            <Button type="button" onClick={closePreview}>
-              Cerrar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   )
 }

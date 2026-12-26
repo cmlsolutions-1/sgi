@@ -46,7 +46,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { DetailDialogHeading, FormDialogIcon, FormSectionTitle } from "@/components/ui/form-dialog-visuals"
-import { SafeCloudFormDrawerFrame } from "@/components/ui/safecloud-form-drawer"
+import { SafeCloudFormDrawer, SafeCloudFormDrawerFrame } from "@/components/ui/safecloud-form-drawer"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -467,27 +467,30 @@ function FollowUpDialog({
   }
 
   return (
-    <SafeCloudFormDrawerFrame open={Boolean(acpm)} onOpenChange={(open) => !open && onClose()}>
-        <DialogHeader>
-          <DialogTitle>Agregar seguimiento</DialogTitle>
-          <p className="text-sm text-muted-foreground">
-            El avance se registra en el historial. Al llegar al 100% queda listo para cierre visual.
-          </p>
-        </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4">
+    <SafeCloudFormDrawer
+      open={Boolean(acpm)}
+      onOpenChange={(open) => !open && onClose()}
+      title="Agregar seguimiento"
+      description="Al llegar al 100% de avance, queda pendiente cargar el documento de cierre."
+      formProps={{ onSubmit: handleSubmit }}
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancelar</Button><Button type="submit" className="gap-2" disabled={saving}>{saving && <Loader2 className="h-4 w-4 animate-spin" />}Guardar seguimiento</Button></>}
+    >
+        <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
-            <Label className="grid gap-2">
+            <Label htmlFor="acpm-follow-up-date" className="grid gap-2">
               Fecha seguimiento
               <Input
+                id="acpm-follow-up-date"
                 type="date"
                 min={formatDate(lastFollowUp?.followUpDate ?? acpm?.detectionDate)}
                 value={form.followUpDate}
                 onChange={(event) => setForm((current) => ({ ...current, followUpDate: event.target.value }))}
               />
             </Label>
-            <Label className="grid gap-2">
+            <Label htmlFor="acpm-follow-up-progress" className="grid gap-2">
               % cumplimiento
               <Input
+                id="acpm-follow-up-progress"
                 type="number"
                 min={lastFollowUp?.completionPercentage ?? 0}
                 max={100}
@@ -499,33 +502,26 @@ function FollowUpDialog({
               />
             </Label>
           </div>
-          <Label className="grid gap-2">
+          <Label htmlFor="acpm-follow-up-observations" className="grid gap-2">
             Observaciones
             <Textarea
+              id="acpm-follow-up-observations"
               value={form.observations}
               onChange={(event) => setForm((current) => ({ ...current, observations: event.target.value }))}
               rows={3}
             />
           </Label>
-          <Label className="grid gap-2">
+          <Label htmlFor="acpm-follow-up-evidence" className="grid gap-2">
             Evidencia
             <Input
+              id="acpm-follow-up-evidence"
               value={form.evidence}
               onChange={(event) => setForm((current) => ({ ...current, evidence: event.target.value }))}
               placeholder="Nombre o descripcion del soporte"
             />
           </Label>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancelar
-            </Button>
-            <Button type="submit" className="gap-2" disabled={saving}>
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              Guardar seguimiento
-            </Button>
-          </DialogFooter>
-        </form>
-    </SafeCloudFormDrawerFrame>
+        </div>
+    </SafeCloudFormDrawer>
   )
 }
 

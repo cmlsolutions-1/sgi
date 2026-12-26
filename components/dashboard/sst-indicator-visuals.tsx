@@ -3,14 +3,14 @@ import type { ReactNode } from "react"
 
 import {
   Activity, Archive, ArrowRight, BadgeCheck, BarChart3, BookOpen, CalendarCheck,
-  CalendarX2, CheckCircle2, ClipboardCheck, ClipboardList,
+  CalendarX2, CheckCircle2, CircleDashed, ClipboardCheck, ClipboardList,
   FileCheck2, FlaskConical, GraduationCap, HeartPulse, Layers3, ListChecks,
   RefreshCw, SearchCheck, ShieldCheck, ShieldAlert, Siren, Stethoscope, Target,
   TrendingUp, TriangleAlert, UserCheck, Users, Wallet, Waves, type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { categories, definitions, type Category, type Definition } from "@/lib/sst-indicators/catalog"
-import { displayValue, type Indicator } from "@/lib/sst-indicators/model"
+import { displayValue, hasRecordedResult, indicatorTone, type Indicator } from "@/lib/sst-indicators/model"
 
 const icons: Record<string, LucideIcon> = {
   E1: BookOpen, E2: Target, E3: ClipboardCheck, E4: UserCheck, E5: Users,
@@ -35,8 +35,8 @@ export function IndicatorGlyph({ code, small = false }: { code: string; small?: 
 export function IndicatorAvailability({ items }: { items: Indicator[] }) {
   const stats = [
     { icon: BarChart3, label: "Indicadores", value: 28, color: "text-blue-700" },
-    { icon: CheckCircle2, label: "Resultados reales", value: items.filter(i => i.status === "CALCULATED").length, color: "text-emerald-700" },
-    { icon: CalendarCheck, label: "Por completar", value: items.filter(i => i.status !== "CALCULATED").length, color: "text-amber-700" },
+    { icon: CheckCircle2, label: "Con resultado", value: items.filter(hasRecordedResult).length, color: "text-blue-700" },
+    { icon: CalendarCheck, label: "Sin resultado", value: items.filter(i => !hasRecordedResult(i)).length, color: "text-amber-700" },
     { icon: ShieldAlert, label: "Errores de consulta", value: items.filter(i => i.status === "ERROR" || i.status === "FORBIDDEN").length, color: "text-muted-foreground" },
   ]
   return <div className="grid grid-cols-2 gap-x-5 gap-y-4 py-2 sm:grid-cols-4" aria-label="Disponibilidad de indicadores">{stats.map(({ icon: Icon, label, value, color }) => <div key={label} className="flex min-w-0 items-center gap-3 sm:justify-center"><Icon aria-hidden="true" className={`h-5 w-5 shrink-0 ${color}`} strokeWidth={1.6} /><div><p className="text-xs text-muted-foreground">{label}</p><p className={`mt-0.5 text-xl font-semibold tabular-nums ${color}`}>{value}</p></div></div>)}</div>
@@ -45,11 +45,34 @@ export function IndicatorAvailability({ items }: { items: Indicator[] }) {
 export function IndicatorCategoryCards({ items, catalog = definitions, onSelect, onDetail }: { items: Indicator[]; catalog?: Definition[]; onSelect: (key: Category) => void; onDetail: (code: string) => void }) {
   return <div className="grid gap-4 md:grid-cols-3">{(Object.keys(categories) as Category[]).map(key => {
     const theme = categoryAppearance[key], Icon = theme.icon
-    const available = items.filter(item => catalog.find(def => def.code === item.code)?.category === key && item.status === "CALCULATED").length
+    const categoryDefinitions = catalog.filter(def => def.category === key).sort((a, b) => {
+      const hasResult = (def: Definition) => items.some(item => item.code === def.code && hasRecordedResult(item))
+      return Number(hasResult(b)) - Number(hasResult(a)) || a.code.localeCompare(b.code, undefined, { numeric: true })
+    })
+    const available = categoryDefinitions.filter(def => items.some(item => item.code === def.code && hasRecordedResult(item))).length
+    const compliant = categoryDefinitions.filter(def => items.some(item => item.code === def.code && hasRecordedResult(item) && indicatorTone(item, def) === "green")).length
     return <article key={key} className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-t-[3px] bg-card ${theme.border}`}>
       <div className="flex items-start gap-3 px-4 pb-4 pt-5"><span aria-hidden="true" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md ${theme.background} ${theme.color}`}><Icon className="h-5 w-5" strokeWidth={1.7} /></span><div className="min-w-0 flex-1"><h2 className="text-lg font-semibold">{categories[key].name}</h2><p className="mt-0.5 text-xs leading-5 text-muted-foreground">{categories[key].description}</p></div><span className={`text-2xl font-semibold tabular-nums ${theme.color}`} aria-label={`${categories[key].count} indicadores`}>{categories[key].count}</span></div>
-      <div className="mx-4 flex items-center justify-between border-y py-2 text-xs"><span className="flex items-center gap-1.5 text-muted-foreground"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${theme.dot}`} />Resultados reales</span><span className="font-medium tabular-nums">{available} / {categories[key].count}</span></div>
-      <ul className="flex-1 px-2 py-2">{catalog.filter(def => def.category === key).map(def => <li key={def.code}><button className="group flex min-h-12 w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors hover:bg-secondary/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => onDetail(def.code)}><IndicatorGlyph code={def.code} small /><span className="w-6 shrink-0 text-[11px] font-medium text-muted-foreground">{def.code}</span><span className="min-w-0 flex-1 text-[13px] leading-5">{def.name}</span><ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" /></button></li>)}</ul>
+      <div className="mx-4 space-y-2 border-y py-3 text-xs">
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><span className="text-muted-foreground">Con resultado</span><span className="font-semibold tabular-nums text-blue-700">{available} de {categoryDefinitions.length}</span></div>
+        <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-blue-500" style={{ width: `${categoryDefinitions.length ? available / categoryDefinitions.length * 100 : 0}%` }} /></div>
+        <div className="flex flex-wrap justify-between gap-2"><span className="flex items-center gap-1 text-emerald-700"><CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />{compliant} cumplen meta</span><span className="text-muted-foreground">{categoryDefinitions.length - available} sin resultado</span></div>
+      </div>
+      <ul className="flex-1 divide-y divide-border/50 px-2 py-2">{categoryDefinitions.map(def => {
+        const item = items.find(item => item.code === def.code)
+        const recorded = !!item && hasRecordedResult(item)
+        const tone = recorded ? indicatorTone(item, def) : "neutral"
+        const label = tone === "green" ? "Cumple meta" : tone === "amber" ? "No cumple meta" : recorded ? "Con resultado · Sin meta" : item?.status === "NOT_APPLICABLE" ? "No aplica" : item?.status === "FORBIDDEN" ? "Sin acceso" : item?.status === "ERROR" ? "Error de consulta" : item?.status === "PENDING_CONFIGURATION" ? "Por configurar" : item?.status === "INSUFFICIENT" ? "Datos incompletos" : "Sin resultado"
+        const StatusIcon = tone === "green" ? CheckCircle2 : tone === "amber" ? TriangleAlert : recorded ? BarChart3 : item?.status === "ERROR" || item?.status === "FORBIDDEN" ? ShieldAlert : CircleDashed
+        const color = tone === "green" ? "text-emerald-700" : tone === "amber" ? "text-amber-800" : recorded ? "text-blue-700" : item?.status === "ERROR" ? "text-red-700" : "text-muted-foreground"
+        return <li key={def.code} data-indicator-code={def.code}>
+          <button aria-label={`${def.code} ${def.name}`} aria-describedby={`sst-summary-state-${def.code}`} className="group flex min-h-16 w-full items-center gap-2.5 rounded-md px-2 py-3 text-left transition-colors hover:bg-secondary/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" onClick={() => onDetail(def.code)}>
+            <IndicatorGlyph code={def.code} small />
+            <span className="min-w-0 flex-1"><span className="block text-[13px] leading-5"><span className="mr-1.5 text-[11px] font-medium text-muted-foreground">{def.code}</span>{def.name}</span><span id={`sst-summary-state-${def.code}`} className={`mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium ${color}`}><StatusIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span>{label}</span>{recorded && <span className="ml-auto break-words pl-1 tabular-nums">{displayValue(item, def)}</span>}</span></span>
+            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+          </button>
+        </li>
+      })}</ul>
       <div className="border-t px-4 py-3"><Button variant="outline" className="w-full justify-between" onClick={() => onSelect(key)}>Ver {categories[key].count} indicadores<ArrowRight aria-hidden="true" className="h-4 w-4" /></Button></div>
     </article>
   })}</div>

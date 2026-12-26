@@ -7,6 +7,8 @@ if (!process.env.SESSION_JWT_SECRET || process.env.SESSION_JWT_ALGORITHM !== 'HS
 const h = Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url'), p = Buffer.from(JSON.stringify({ sub: 'isolated-browser-test', role: 'ADMIN_COMPANY', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')
 const token = `${h}.${p}.${crypto.createHmac('sha256', process.env.SESSION_JWT_SECRET).update(`${h}.${p}`).digest('base64url')}`
 const modules = [{ id: 'sst', code: 'SG_SST', name: 'Gestión del SG-SST', parentId: null, index: 1, children: [{ id: 'indicators', code: 'SST_INDICATORS', name: 'Indicadores SST', parentId: 'sst', index: 1 }] }]
+const structureResults = { E1: { value: 1, target: 1 }, E2: { value: 50, target: 100 }, E3: { value: 100, target: 100 }, E4: { value: 1, target: null } }
+for (const def of definitions) if (structureResults[def.code]) def.target = structureResults[def.code].target
 let browser
 async function run() {
   const pdf = await PDFDocument.create(); pdf.addPage().drawText('SafeCloud | API indicator export test'); const pdfBytes = Buffer.from(await pdf.save())
@@ -17,7 +19,7 @@ async function run() {
   const page = await context.newPage()
   page.on('pageerror', e => errors.push(e.message))
   let fail = false, foreign = false, downloadForbidden = false
-  const result = (code, period) => indicator(code, period, code === 'P7' ? { value: 0, numerator: 0, denominator: 3, effectivePeriod: period, status: 'CALCULATED', origin: 'DERIVED', sourceCompleteness: 'COMPLETE', missing: [] } : {})
+  const result = (code, period) => indicator(code, period, structureResults[code] ? { ...structureResults[code], effectivePeriod: period, status: 'CALCULATED', origin: 'DERIVED', sourceCompleteness: 'COMPLETE', missing: [] } : code === 'P7' ? { value: 0, numerator: 0, denominator: 3, effectivePeriod: period, status: 'CALCULATED', origin: 'DERIVED', sourceCompleteness: 'COMPLETE', missing: [] } : {})
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), pathname = url.pathname
     requests.push(pathname)
@@ -52,7 +54,32 @@ async function run() {
   await page.getByRole('button', { name: 'Ver 10 indicadores', exact: true }).waitFor()
   assert.equal(await page.locator('article li').count(), 28)
   assert.equal(await page.getByRole('switch').count(), 0)
+  const structure = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Estructura', exact: true }) })
+  await structure.getByText('4 de 9', { exact: true }).waitFor()
+  await structure.getByText('2 cumplen meta', { exact: true }).waitFor()
+  await structure.getByText('5 sin resultado', { exact: true }).waitFor()
+  for (const [code, label] of [['E1', 'Cumple meta'], ['E2', 'No cumple meta'], ['E3', 'Cumple meta'], ['E4', 'Con resultado · Sin meta'], ['E5', 'Por configurar']]) {
+    await structure.locator(`[data-indicator-code="${code}"]`).getByText(label, { exact: true }).waitFor()
+  }
+  for (const name of ['Estructura', 'Proceso', 'Resultado']) {
+    const card = page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) })
+    assert.equal(await card.locator('li').count(), name === 'Resultado' ? 10 : 9)
+    assert.equal(await card.locator('[id^="sst-summary-state-"]').count(), name === 'Resultado' ? 10 : 9)
+  }
+  const processCard = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Proceso', exact: true }) })
+  assert.deepEqual(await processCard.locator('li').evaluateAll(rows => rows.map(row => row.dataset.indicatorCode)), ['P7', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P8', 'P9'], 'Indicators with results appear first; remaining codes retain numeric order')
   await page.screenshot({ path: '/tmp/sst-indicators-api-summary.png' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await page.screenshot({ path: '/tmp/sst-indicators-summary-mobile.png', fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const selector = page.getByLabel('Seleccionar indicador', { exact: true })
+  assert.equal(await selector.locator('optgroup').count(), 3)
+  assert.equal(await selector.locator('option').count(), 29)
+  await selector.selectOption('P7')
+  await page.getByRole('region', { name: 'Detalle de Participación COPASST en inspecciones', exact: true }).getByText('Calculado · Sin meta definida', { exact: true }).first().waitFor()
+  await selector.selectOption('')
+  await page.getByRole('button', { name: 'Ver 10 indicadores', exact: true }).waitFor()
   const downloadGeneral = page.waitForEvent('download'); await page.getByRole('button', { name: 'Descargar PDF', exact: true }).click(); await (await downloadGeneral).saveAs('/tmp/sst-gerencial-general.pdf')
   await page.getByRole('button', { name: 'Ver 9 indicadores', exact: true }).nth(1).click()
   const category = page.getByRole('region', { name: 'Indicadores de proceso', exact: true })

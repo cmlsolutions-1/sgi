@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import Link from "next/link"
+import { laborDateError, laborDateToday } from "@/lib/labor-investigation-rules"
 import {
   ShieldPlus,
   Calendar,
@@ -568,6 +569,9 @@ function IncidentDialog({
       return
     }
 
+    const dateError = laborDateError(form.date)
+    if (dateError) { toast.error(dateError); return }
+
     if (
       hasPeriodDetails &&
       form.incapacityStartDate &&
@@ -633,6 +637,7 @@ function IncidentDialog({
                   id="incident-date"
                   className={incidentFieldControlClassName}
                   type="date"
+                  max={laborDateToday()}
                   value={form.date}
                   onChange={(event) => setForm((current) => ({ ...current, date: event.target.value }))}
                   required

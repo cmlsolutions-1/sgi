@@ -143,6 +143,13 @@ export default function SstIndicatorsPage() {
       {mode === "CUSTOM" && <><div className="space-y-1"><Label htmlFor="sst-start">Desde</Label><Input id="sst-start" type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} /></div><div className="space-y-1"><Label htmlFor="sst-end">Hasta</Label><Input id="sst-end" type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} /></div></>}
       <div className="min-w-44 flex-1 space-y-1"><Label htmlFor="sst-search">Buscar indicador</Label><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input id="sst-search" className="pl-9" placeholder="Nombre o código" value={query} onChange={e => setQuery(e.target.value)} /></div></div>
     </section>
+    <div className="min-w-0 space-y-1">
+      <Label htmlFor="sst-indicator">Seleccionar indicador</Label>
+      <select id="sst-indicator" className={selectClass} value={detail ?? ""} disabled={!definitions.length || !!failure} onChange={e => { if (e.target.value) openDetail(e.target.value); else { setDetail(null); setCategory(null) } }}>
+        <option value="">Todos los indicadores</option>
+        {(Object.keys(categories) as Category[]).map(key => <optgroup key={key} label={categories[key].name}>{definitions.filter(def => def.category === key).map(def => <option key={def.code} value={def.code}>{def.code} · {def.name}</option>)}</optgroup>)}
+      </select>
+    </div>
     {!valid && <p role="alert" className="text-sm text-destructive">Selecciona un año y un rango válidos.</p>}{failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
     {(category || detail) && <nav className="flex flex-wrap items-center gap-2 text-sm"><Button variant="ghost" size="sm" onClick={() => { if (detail) setDetail(null); else setCategory(null) }}><ArrowLeft className="mr-2 h-4 w-4" />{detail ? `Volver a ${categories[category!].name.toLowerCase()}` : "Volver al resumen"}</Button><span className="text-muted-foreground">Indicadores SST / {category && categories[category].name}{selectedDef && ` / ${selectedDef.name}`}</span></nav>}
     {valid && !failure && (busy ? <div role="status" className="flex items-center justify-center gap-2 py-12 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" />Consultando indicadores...</div> : !detail ? <>

@@ -204,7 +204,7 @@ export function WorkAreasManager() {
                   />
                 </div>
                 <div className="grid gap-2">
-                  <Label htmlFor="work-area-description">Descripcion</Label>
+                  <Label htmlFor="work-area-description">Descripcion Corta</Label>
                   <Textarea
                     id="work-area-description"
                     className={fieldControlClassName}

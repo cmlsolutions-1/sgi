@@ -1,11 +1,14 @@
 "use client"
 
 import { type FormEvent, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
+import { investigationTeamError } from "@/lib/labor-investigation-rules"
 import {
   CheckCircle2,
   ClipboardCheck,
   Download,
   Eye,
+  ExternalLink,
   FileText,
   History,
   Loader2,
@@ -334,6 +337,14 @@ function InvestigationDialog({
 }) {
   const [form, setForm] = useState<InvestigationForm>(emptyForm)
   const [saving, setSaving] = useState(false)
+  const investigators = employees.filter(employee => employee.id !== form.responsibleEmployeeId)
+
+  function handleResponsibleChange(responsibleEmployeeId: string) {
+    setForm(current => ({
+      ...current, responsibleEmployeeId,
+      reviewers: current.reviewers.map(reviewer => reviewer.type === "EMPLOYEE" && reviewer.employeeId === responsibleEmployeeId ? { ...reviewer, employeeId: "" } : reviewer),
+    }))
+  }
 
   useEffect(() => {
     setForm(editing ? mapInvestigationToForm(editing) : emptyForm)
@@ -398,6 +409,8 @@ function InvestigationDialog({
     )
 
     if (!form.incidentId) return toast.error("Selecciona la novedad laboral asociada")
+    const teamError = investigationTeamError(form.responsibleEmployeeId, form.reviewers)
+    if (teamError) return toast.error(teamError)
     if (!form.responsibleEmployeeId) return toast.error("Selecciona el funcionario responsable")
     if (!hasValidReviewer) return toast.error("Agrega al menos una persona investigadora")
     if (!form.causeAnalysis.trim()) return toast.error("Diligencia el análisis de causas")
@@ -415,6 +428,8 @@ function InvestigationDialog({
       setSaving(true)
       await onSave(form)
       onClose()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No se pudo guardar la investigación")
     } finally {
       setSaving(false)
     }
@@ -447,8 +462,8 @@ function InvestigationDialog({
               <div className="grid gap-3">
                 <div className="grid gap-1.5 rounded-xl border border-slate-300 bg-slate-50/70 p-3 shadow-xs">
                   <span className="text-xs font-semibold text-muted-foreground">Novedad laboral</span>
-                  <Select value={form.incidentId} onValueChange={(value) => setForm((current) => ({ ...current, incidentId: value }))}>
-                    <SelectTrigger className="h-10 w-full"><SelectValue placeholder="Selecciona una novedad" /></SelectTrigger>
+                  <Select value={form.incidentId} onValueChange={value => setForm(current => ({ ...current, incidentId: value }))}>
+                    <SelectTrigger className="h-10 w-full" aria-label="Novedad laboral"><SelectValue placeholder="Selecciona una novedad" /></SelectTrigger>
                     <SelectContent>
                     {incidents.map((incident) => (
                       <SelectItem key={incident.id} value={incident.id}>{incidentOptionLabel(incident)}</SelectItem>
@@ -459,8 +474,8 @@ function InvestigationDialog({
 
                 <div className="grid gap-1.5 rounded-xl border border-slate-300 bg-slate-50/70 p-3 shadow-xs">
                   <span className="text-xs font-semibold text-muted-foreground">Funcionario responsable</span>
-                  <Select value={form.responsibleEmployeeId} onValueChange={(value) => setForm((current) => ({ ...current, responsibleEmployeeId: value }))}>
-                    <SelectTrigger className="h-10 w-full"><SelectValue placeholder="Selecciona responsable" /></SelectTrigger>
+                  <Select value={form.responsibleEmployeeId} onValueChange={handleResponsibleChange}>
+                    <SelectTrigger className="h-10 w-full" aria-label="Funcionario responsable"><SelectValue placeholder="Selecciona responsable" /></SelectTrigger>
                     <SelectContent>
                     {employees.map((employee) => (
                       <SelectItem key={employee.id} value={employee.id}>{employeeLabel(employee)}</SelectItem>
@@ -513,7 +528,7 @@ function InvestigationDialog({
                         <Select value={reviewer.employeeId} onValueChange={(value) => updateReviewer(reviewer.id, { employeeId: value })}>
                           <SelectTrigger className="h-10 w-full" aria-label={`Funcionario investigador ${index + 1}`}><SelectValue placeholder="Selecciona funcionario" /></SelectTrigger>
                           <SelectContent>
-                          {employees.map((employee) => (
+                          {investigators.map((employee) => (
                             <SelectItem key={employee.id} value={employee.id}>{employeeLabel(employee)}</SelectItem>
                           ))}
                           </SelectContent>
@@ -521,7 +536,7 @@ function InvestigationDialog({
                       </div>
                     ) : (
                       <label className="grid gap-1.5">
-                        <span className="text-xs font-semibold text-muted-foreground">Persona externa</span>
+                        <span className="text-xs font-semibold text-muted-foreground">Persona externa y entidad</span>
                         <Input
                           value={reviewer.externalName}
                           onChange={(event) => updateReviewer(reviewer.id, { externalName: event.target.value })}
@@ -624,7 +639,7 @@ function InvestigationDialog({
                       }))
                     }
                   >
-                    <SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="h-10 w-full" aria-label="Origen ACPM"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="ACPM">ACPM</SelectItem>
                       <SelectItem value="DOCUMENT_MANAGEMENT">Gestión documental</SelectItem>
@@ -636,26 +651,32 @@ function InvestigationDialog({
                 {form.acpmSource === "ACPM" ? (
                   <div className="grid gap-1.5 rounded-xl border border-slate-300 bg-slate-50/70 p-3 shadow-xs">
                     <span className="text-xs font-semibold text-muted-foreground">ACPM relacionada</span>
-                    <Select value={form.acpmId} onValueChange={handleAcpmChange}>
-                      <SelectTrigger className="h-10 w-full"><SelectValue placeholder="Selecciona ACPM relacionada" /></SelectTrigger>
+                    {acpms.length ? <Select value={form.acpmId} onValueChange={handleAcpmChange}>
+                      <SelectTrigger className="h-10 w-full" aria-label="ACPM relacionada"><SelectValue placeholder="Selecciona ACPM relacionada" /></SelectTrigger>
                       <SelectContent>
                       {acpms.map((acpm) => (
                         <SelectItem key={acpm.id} value={acpm.id}>{acpm.year} - {acpm.name}</SelectItem>
                       ))}
                       </SelectContent>
-                    </Select>
+                    </Select> : <p className="text-sm text-muted-foreground">No hay ACPM disponibles.</p>}
+                    <Link href="/dashboard/acpm" target="_blank" rel="noopener noreferrer" title="Abrir ACPM en otra pestaña" className="inline-flex w-fit items-center gap-2 py-1 text-sm font-medium text-primary underline-offset-4 hover:underline">
+                      <Plus className="h-4 w-4" />Crear ACPM<ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
                   </div>
                 ) : form.acpmSource === "DOCUMENT_MANAGEMENT" ? (
                   <div className="grid gap-1.5 rounded-xl border border-slate-300 bg-slate-50/70 p-3 shadow-xs">
                     <span className="text-xs font-semibold text-muted-foreground">Documento relacionado</span>
-                    <Select value={form.documentManagementId} onValueChange={handleDocumentChange}>
-                      <SelectTrigger className="h-10 w-full"><SelectValue placeholder="Selecciona documento" /></SelectTrigger>
+                    {documents.length ? <Select value={form.documentManagementId} onValueChange={handleDocumentChange}>
+                      <SelectTrigger className="h-10 w-full" aria-label="Documento relacionado"><SelectValue placeholder="Selecciona documento" /></SelectTrigger>
                       <SelectContent>
                       {documents.map((document) => (
                         <SelectItem key={document.id} value={document.id}>{document.code} - {document.name}</SelectItem>
                       ))}
                       </SelectContent>
-                    </Select>
+                    </Select> : <p className="text-sm text-muted-foreground">No hay documentos disponibles.</p>}
+                    <Link href="/dashboard/documents" target="_blank" rel="noopener noreferrer" title="Abrir Gestión Documental en otra pestaña" className="inline-flex w-fit items-center gap-2 py-1 text-sm font-medium text-primary underline-offset-4 hover:underline">
+                      <Plus className="h-4 w-4" />Crear documento<ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
                   </div>
                 ) : (
                   <Label className="grid gap-1.5 rounded-xl border border-slate-300 bg-slate-50/70 p-3 text-xs font-semibold text-muted-foreground shadow-xs">
@@ -1146,12 +1167,32 @@ export default function InvestigationsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backendFilters])
 
+  useEffect(() => {
+    if (!dialogOpen) return
+    let active = true, pending = false
+    const refreshReferences = async () => {
+      if (pending || document.visibilityState !== "visible") return
+      pending = true
+      try {
+        const results = await Promise.allSettled([listAcpms({ limit: 100 }), listManagedDocuments()])
+        if (!active) return
+        if (results[0].status === "fulfilled") setAcpms(results[0].value.items)
+        if (results[1].status === "fulfilled") setDocuments(results[1].value)
+      } finally { pending = false }
+    }
+    window.addEventListener("focus", refreshReferences)
+    document.addEventListener("visibilitychange", refreshReferences)
+    return () => { active = false; window.removeEventListener("focus", refreshReferences); document.removeEventListener("visibilitychange", refreshReferences) }
+  }, [dialogOpen])
+
   async function handleRefresh() {
     await loadData({ silent: true })
     toast.success("Investigaciones actualizadas")
   }
 
   async function handleSave(form: InvestigationForm) {
+    const teamError = investigationTeamError(form.responsibleEmployeeId, form.reviewers)
+    if (teamError) throw new Error(teamError)
     const payload = buildPayload(form)
 
     if (editingInvestigation) {
@@ -1332,10 +1373,10 @@ export default function InvestigationsPage() {
       ]} />
 
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_200px_180px_220px_160px_160px_auto]">
-          <Label className="grid gap-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 [&>label]:min-w-0 [&_input]:min-w-0 [&_select]:min-w-0">
+          <Label className="grid min-w-0 gap-2 sm:col-span-2">
             Buscar
-            <div className="relative">
+            <div className="relative min-w-0">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={filters.search}
@@ -1348,6 +1389,7 @@ export default function InvestigationsPage() {
           <label className="block">
             <span className="mb-2 block text-sm font-medium text-foreground">Eficacia</span>
             <select
+              aria-label="Eficacia"
               value={filters.efficacyStatus}
               onChange={(event) =>
                 setFilters((current) => ({
@@ -1410,7 +1452,7 @@ export default function InvestigationsPage() {
               onChange={(event) => setFilters((current) => ({ ...current, endDate: event.target.value }))}
             />
           </Label>
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <Button type="button" variant="outline" className="gap-2" onClick={handleRefresh} disabled={refreshing}>
               <RotateCcw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
               Actualizar

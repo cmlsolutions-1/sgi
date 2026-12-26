@@ -1,11 +1,13 @@
 "use client"
 
 import { type FormEvent, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import {
   CalendarDays,
   Download,
   Edit,
   Eye,
+  ExternalLink,
   FileText,
   List,
   Loader2,
@@ -523,7 +525,12 @@ function AuditDialog({
                 <Textarea id="external-team" value={form.externalAuditTeam} onChange={(event) => update("externalAuditTeam", event.target.value)} placeholder="Empresa, auditor líder y equipo externo" />
               </div>
             )}
-            <SearchableOptionPicker label="Procedimiento relacionado" value={form.procedureId} options={documents} loading={loading} placeholder="Buscar procedimiento..." emptyMessage="No hay procedimientos disponibles." onChange={(id) => update("procedureId", id)} />
+            <div className="grid min-w-0 gap-2">
+              <SearchableOptionPicker label="Procedimiento relacionado" value={form.procedureId} options={documents} loading={loading} placeholder="Buscar procedimiento..." emptyMessage="No hay procedimientos disponibles." onChange={(id) => update("procedureId", id)} />
+              <Link href="/dashboard/documents" target="_blank" rel="noopener noreferrer" title="Abrir Gestión Documental en otra pestaña" className="inline-flex w-fit items-center gap-2 py-1 text-sm font-medium text-primary underline-offset-4 hover:underline">
+                <Plus className="h-4 w-4 shrink-0" />Crear procedimiento<ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </Link>
+            </div>
             </div>
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -818,6 +825,31 @@ export default function AuditsPage() {
       mounted = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!auditDialogOpen) return
+    let active = true, pending = false
+    const refreshProcedures = async () => {
+      if (pending || document.visibilityState !== "visible") return
+      pending = true
+      try {
+        const result = await listManagedDocuments()
+        if (!active) return
+        const procedures = result.filter(document => document.type === "PROCEDURE")
+        const source = procedures.length > 0 ? procedures : result
+        setDocuments(source.map(document => ({ id: document.id, name: documentLabel(document), description: document.workArea?.name })))
+      } catch {
+        if (active) toast.error("No se pudieron actualizar los procedimientos.")
+      } finally { pending = false }
+    }
+    window.addEventListener("focus", refreshProcedures)
+    document.addEventListener("visibilitychange", refreshProcedures)
+    return () => {
+      active = false
+      window.removeEventListener("focus", refreshProcedures)
+      document.removeEventListener("visibilitychange", refreshProcedures)
+    }
+  }, [auditDialogOpen])
 
   const filteredAudits = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase()

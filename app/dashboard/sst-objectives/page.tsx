@@ -262,6 +262,36 @@ function Metric({ label, value, tone = "default" }: { label: string; value: numb
   )
 }
 
+function PolicyViewerDialog({ open, policies, onClose }: { open: boolean; policies: Policy[]; onClose: () => void }) {
+  const [query, setQuery] = useState("")
+  const [selectedId, setSelectedId] = useState("")
+  const filtered = policies.filter(policy => `${policy.name} ${policy.description}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const selected = filtered.find(policy => policy.id === selectedId) ?? filtered[0]
+
+  return <Dialog open={open} onOpenChange={nextOpen => !nextOpen && onClose()}>
+    <DialogContent className="!flex h-[min(88dvh,760px)] w-[calc(100vw-1rem)] max-w-4xl flex-col gap-0 overflow-hidden bg-card p-0 sm:max-w-4xl">
+      <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 sm:px-6">
+        <DialogTitle className="flex items-center gap-2"><FileText className="h-5 w-5 text-blue-600" />Políticas SST</DialogTitle>
+      </DialogHeader>
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(150px,35%)_1fr] overflow-hidden md:grid-cols-[260px_minmax(0,1fr)] md:grid-rows-1">
+        <aside aria-label="Lista de políticas SST" className="flex min-h-0 min-w-0 flex-col border-b md:border-b-0 md:border-r">
+          <div className="p-4"><Label htmlFor="sst-policy-search" className="sr-only">Buscar política SST</Label><div className="relative"><Search aria-hidden="true" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input id="sst-policy-search" className="pl-9" placeholder="Buscar política..." value={query} onChange={event => setQuery(event.target.value)} /></div></div>
+          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3">{filtered.map(policy => <li key={policy.id}><button type="button" aria-pressed={selected?.id === policy.id} className={`w-full break-words rounded-md px-3 py-2.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected?.id === policy.id ? "bg-blue-50 text-blue-800" : "hover:bg-secondary"}`} onClick={() => setSelectedId(policy.id)}><span className="block font-medium">{policy.name}</span><span className="mt-1 block text-xs text-muted-foreground">{policy.status === "ACTIVE" ? "Activa" : "Inactiva"}</span></button></li>)}</ul>
+          {!filtered.length && <p className="px-4 pb-4 text-sm text-muted-foreground">{policies.length ? "No hay políticas que coincidan con la búsqueda." : "Aún no hay políticas registradas."}</p>}
+        </aside>
+        <div className="min-h-0 min-w-0 overflow-y-auto p-5 sm:p-6">
+          {selected ? <section aria-label="Contenido de la política" className="space-y-5">
+            <div className="space-y-3"><Badge variant="outline" className={selected.status === "ACTIVE" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "text-muted-foreground"}>{selected.status === "ACTIVE" ? "Activa" : "Inactiva"}</Badge><h2 className="break-words text-xl font-semibold">{selected.name}</h2></div>
+            <dl className="grid grid-cols-1 gap-3 border-y py-3 text-xs sm:grid-cols-2"><div><dt className="text-muted-foreground">Fecha de creación</dt><dd className="mt-1 font-medium">{formatDateTime(selected.createdAt)}</dd></div><div><dt className="text-muted-foreground">Última actualización</dt><dd className="mt-1 font-medium">{formatDateTime(selected.updatedAt)}</dd></div></dl>
+            <div><h3 className="mb-2 text-sm font-semibold">Descripción</h3><p className="whitespace-pre-wrap break-words text-sm leading-7 text-foreground">{selected.description || "Sin descripción registrada."}</p></div>
+          </section> : <p className="text-sm text-muted-foreground">No hay una política para visualizar.</p>}
+        </div>
+      </div>
+      <DialogFooter className="shrink-0 border-t px-5 py-3 sm:px-6"><Button type="button" variant="outline" onClick={onClose}>Cerrar</Button></DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
+
 function PolicyDialog({
   open,
   onClose,
@@ -1007,6 +1037,7 @@ export default function SstObjectivesPage() {
   const [statusFilter, setStatusFilter] = useState<ObjectiveStatus | "all">("all")
   const [viewMode, setViewMode] = useState<ViewMode>("list")
   const [policyOpen, setPolicyOpen] = useState(false)
+  const [policiesViewOpen, setPoliciesViewOpen] = useState(false)
   const [objectiveOpen, setObjectiveOpen] = useState(false)
   const [editingObjective, setEditingObjective] = useState<SstObjective | null>(null)
   const [followUpObjective, setFollowUpObjective] = useState<SstObjective | null>(null)
@@ -1245,6 +1276,9 @@ export default function SstObjectivesPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="gap-2" onClick={() => setPoliciesViewOpen(true)}>
+            <Eye className="h-4 w-4" />Ver políticas
+          </Button>
           <Button type="button" variant="outline" className="gap-2" onClick={() => setPolicyOpen(true)}>
             <Plus className="h-4 w-4" />
             Crear política
@@ -1499,6 +1533,7 @@ export default function SstObjectivesPage() {
         }}
         onSave={saveObjective}
       />
+      <PolicyViewerDialog open={policiesViewOpen} policies={policies} onClose={() => setPoliciesViewOpen(false)} />
       <PolicyDialog
         open={policyOpen}
         onClose={() => setPolicyOpen(false)}
