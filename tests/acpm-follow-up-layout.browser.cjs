@@ -15,17 +15,41 @@ async function run() {
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
   page.on('pageerror', e => errors.push(e.message))
+  let companyReadable = false, companyRequests = 0
   await page.route('**/api/**', async route => {
     const req = route.request(), p = new URL(req.url()).pathname
     if (req.method() !== 'GET') writes.push(p)
     let data = []
     if (p === '/api/modules/me') data = modules
+    else if (p === '/api/company/company') {
+      companyRequests++
+      await route.fulfill({ status: companyReadable ? 200 : 403, json: { ok: companyReadable, data: companyReadable ? { id: 'company', name: 'Empresa de prueba', nit: '901234567-8' } : null, message: companyReadable ? 'OK' : 'Sin permiso' } })
+      return
+    }
     else if (p.endsWith('/unread-count')) data = { count: 0 }
     else if (p === '/api/notifications') data = { items: [], total: 0 }
-    else if (p === '/api/acpm') data = { items: [{ id: 'acpm-test', companyId: 'company', name: 'ACPM de prueba', description: 'Seguimiento', year: 2026, type: 'CORRECTIVE', origin: 'INSPECTION', dueDate: '2026-12-31', detectionDate: '2026-01-01', responsibleEmployeeId: 'employee', responsibleEmployee: { id: 'employee', name: 'Responsable', lastName: 'Prueba' }, currentCompletionPercentage: 20, status: 'ACTIVE' }], total: 1, page: 1, limit: 10 }
+    else if (p === '/api/acpm') data = { items: [{ id: 'acpm-test', companyId: 'company', consecutive: 'ACPM-2026-017', name: 'ACPM de prueba', description: 'Seguimiento', year: 2026, type: 'CORRECTIVE', origin: 'INSPECTION', dueDate: '2026-12-31', detectionDate: '2026-01-01', responsibleEmployeeId: 'employee', responsibleEmployee: { id: 'employee', name: 'Responsable', lastName: 'Prueba' }, currentCompletionPercentage: 20, status: 'ACTIVE' }], total: 1, page: 1, limit: 10 }
     await route.fulfill({ json: { ok: true, data, message: 'OK' } })
   })
   await page.goto(origin + '/dashboard/acpm')
+  await page.getByText('ACPM-2026-017', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Abrir acciones', exact: true }).first().click()
+  await page.getByRole('menuitem', { name: 'Ver detalle', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Detalle ACPM', exact: true }).getByText('ACPM-2026-017', { exact: true }).waitFor()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click()
+  await page.getByRole('button', { name: 'Tarjetas', exact: true }).click()
+  await page.getByText('ACPM-2026-017', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Lista', exact: true }).click()
+  for (const available of [false, true]) {
+    companyReadable = available
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Abrir acciones', exact: true }).first().click()
+    await page.getByRole('menuitem', { name: 'Generar documento', exact: true }).click()
+    const file = await download
+    assert.ok(file.suggestedFilename().startsWith('ACPM-2026-017_'))
+    await file.saveAs(available ? '/tmp/acpm-consecutive-nit.pdf' : '/tmp/acpm-consecutive-no-nit.pdf')
+  }
+  assert.equal(companyRequests, 2, 'Missing NIT is retried rather than cached indefinitely')
   await page.getByRole('button', { name: 'Abrir acciones', exact: true }).first().click()
   await page.getByRole('menuitem', { name: 'Agregar seguimiento', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Agregar seguimiento', exact: true })
@@ -48,6 +72,6 @@ async function run() {
   }
   assert.deepEqual(writes, [])
   assert.deepEqual(errors, [])
-  console.log('ACPM follow-up layout passed: desktop/mobile padding, visible footer, editable fields; isolated APIs')
+  console.log('ACPM passed: server consecutive in table/cards/detail/PDF filename, company-by-ID retry after denied NIT, desktop/mobile follow-up layout; isolated APIs')
 }
 run().catch(error => { console.error(error); process.exitCode = 1 }).finally(async () => { await browser?.close() })

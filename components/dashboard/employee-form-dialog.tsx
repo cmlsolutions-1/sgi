@@ -73,6 +73,7 @@ const documentTypeOptions: Array<{ value: EmployeeDocumentType; label: string; d
   { value: "RC", label: "RC", description: "Registro Civil" },
   { value: "CE", label: "CE", description: "Cedula de Extranjeria" },
   { value: "PP", label: "PP", description: "Pasaporte" },
+  { value: "PPT", label: "PPT", description: "Permiso por Protección Temporal" },
 ]
 
 const fieldControlClassName =

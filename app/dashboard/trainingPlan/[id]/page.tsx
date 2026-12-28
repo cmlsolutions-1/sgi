@@ -3,7 +3,6 @@
 import { use, useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, Download, Edit, ExternalLink, Eye, FileText, Loader2, Plus, Trash2, Upload, Users } from "lucide-react"
-import autoTable from "jspdf-autotable"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
@@ -23,15 +22,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import {
-  addSafeCloudPdfHeading,
-  addSafeCloudPdfParagraph,
-  addSafeCloudPdfSection,
-  addSafeCloudPdfSignatures,
-  createSafeCloudPdf,
-  SAFE_CLOUD_PDF_COLORS,
-  SAFE_CLOUD_PDF_STYLE,
-} from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 import { listEmployees } from "@/services/employeeService"
 import {
   createTrainingAttendance,
@@ -580,125 +571,28 @@ export default function TrainingDetailPage({ params }: { params: Promise<{ id: s
   function handleDownloadActa() {
     if (!training) return
 
-    const doc = createSafeCloudPdf()
-    const pageWidth = doc.internal.pageSize.getWidth()
-    const margin = SAFE_CLOUD_PDF_STYLE.marginX
-    const contentWidth = pageWidth - margin * 2
     const topicName = training.topic?.name ?? "Tema no registrado"
-    const topicDescription =
-      training.topic?.description?.trim() ||
-      topics.find((topic) => topic.id === training.topicId)?.description?.trim() ||
-      "Sin descripcion registrada."
-    const responsibleEmployee = training.responsibleEmployeeId
-      ? employees.find((employee) => employee.id === training.responsibleEmployeeId)
-      : null
-    const primaryColor = SAFE_CLOUD_PDF_STYLE.tableHeaderColor
-    let y = addSafeCloudPdfHeading(
-      doc,
-      "Acta de capacitación SG-SST",
-      `Registro de ejecución, asistencia y firma de participantes · Generada el ${formatDate(new Date().toISOString())}`,
-    )
-
-    function sectionTitle(title: string) {
-      y = addSafeCloudPdfSection(doc, title, y)
-    }
-
-    function addParagraph(text: string) {
-      y = addSafeCloudPdfParagraph(doc, text, y)
-    }
-
-    function detailsTable(rows: Array<[string, string]>) {
-      autoTable(doc, {
-        startY: y,
-        theme: "grid",
-        margin: { left: margin, right: margin },
-        styles: {
-          font: "helvetica",
-          fontSize: SAFE_CLOUD_PDF_STYLE.bodySize,
-          cellPadding: 2.5,
-          lineColor: SAFE_CLOUD_PDF_STYLE.tableBorderColor,
-          lineWidth: 0.1,
-          textColor: SAFE_CLOUD_PDF_STYLE.textColor,
-        },
-        columnStyles: {
-          0: { fontStyle: "bold", fillColor: SAFE_CLOUD_PDF_COLORS.softBackground, cellWidth: 52 },
-          1: { cellWidth: contentWidth - 52 },
-        },
-        body: rows,
-      })
-      y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 8
-    }
-
-    sectionTitle("Datos generales de la capacitacion")
-    detailsTable([
-      ["Tema", topicName],
-      ["Descripcion del tema", topicDescription],
-      ["Tipo", getTrainingTypeLabel(training.type)],
-      ["Fecha programada", formatDate(training.date)],
-      ["Duracion", `${training.durationHours} horas`],
-      ["Estado", getTrainingStatusLabel(training.status)],
-      ["Modalidad", training.modality?.trim() || "No registrada"],
-    ])
-
-    if (training.type && training.type !== "CAPACITACION") {
-      sectionTitle("Datos adicionales")
-      detailsTable([
-        ["Fecha de ingreso", formatDate(training.entryDate)],
-        ["Fecha de induccion", formatDate(training.inductionDate)],
-        ["Responsable", getEmployeeFullName(responsibleEmployee)],
-        ["Funcionarios asignados", `${attendances.length}`],
-      ])
-    }
-
-    sectionTitle("Objetivo y alcance")
-    addParagraph(
-      `Mediante la presente acta se deja constancia de la ejecucion de la ${getTrainingTypeLabel(
-        training.type,
-      ).toLowerCase()} denominada "${topicName}", relacionada con: ${topicDescription}`,
-    )
-
-    sectionTitle("Control de asistencia")
-
-    autoTable(doc, {
-      startY: y,
-      theme: "grid",
-      margin: { left: margin, right: margin },
-      head: [["No.", "Funcionario", "Correo", "Estado", "Firma"]],
-      body: attendances.map((attendance, index) => [
-        index + 1,
-        `${attendance.employee?.name ?? ""} ${attendance.employee?.lastName ?? ""}`.trim(),
-        attendance.employee?.email ?? "",
-        getAttendanceStatusLabel(attendance.status),
-        "",
-      ]),
-      styles: {
-        font: "helvetica",
-        fontSize: 8,
-        cellPadding: 2.4,
-        minCellHeight: 11,
-        lineColor: SAFE_CLOUD_PDF_STYLE.tableBorderColor,
-        lineWidth: 0.1,
-      },
-      headStyles: { fillColor: primaryColor, textColor: SAFE_CLOUD_PDF_COLORS.white, fontStyle: "bold" },
-      columnStyles: {
-        0: { cellWidth: 12, halign: "center" },
-        1: { cellWidth: 48 },
-        2: { cellWidth: 54 },
-        3: { cellWidth: 28 },
-        4: { cellWidth: contentWidth - 142 },
-      },
-    })
-    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 12
-
-    sectionTitle("Cierre y firmas")
-    addParagraph(
-      "Los participantes relacionados declaran haber recibido la informacion correspondiente y firman como evidencia de asistencia y participacion en la actividad.",
-    )
-
-    addSafeCloudPdfSignatures(doc, [
-      { label: "Responsable de la actividad", detail: getEmployeeFullName(responsibleEmployee) },
-      { label: "Representante de la empresa", detail: "Nombre y firma" },
-    ], y)
+    const topicDescription = training.topic?.description?.trim() || topics.find(topic => topic.id === training.topicId)?.description?.trim() || "Sin descripcion registrada."
+    const responsibleEmployee = training.responsibleEmployeeId ? employees.find(employee => employee.id === training.responsibleEmployeeId) : null
+    const report = managementDocument("Acta de capacitación SG-SST", "Registro de ejecución, asistencia y firma de participantes")
+    report.table("Datos generales de la capacitación", ["Campo", "Información"], [
+      ["Tema", topicName], ["Descripción del tema", topicDescription], ["Tipo", getTrainingTypeLabel(training.type)],
+      ["Fecha programada", formatDate(training.date)], ["Duración", `${training.durationHours} horas`],
+      ["Estado", getTrainingStatusLabel(training.status)], ["Modalidad", training.modality?.trim() || "No registrada"],
+    ], [1, 2])
+    if (training.type && training.type !== "CAPACITACION") report.table("Datos adicionales", ["Campo", "Información"], [
+      ["Fecha de ingreso", formatDate(training.entryDate)], ["Fecha de inducción", formatDate(training.inductionDate)],
+      ["Responsable", getEmployeeFullName(responsibleEmployee)], ["Funcionarios asignados", String(attendances.length)],
+    ], [1, 2])
+    report.heading("Objetivo y alcance")
+    report.paragraph(`Mediante la presente acta se deja constancia de la ejecucion de la ${getTrainingTypeLabel(training.type).toLowerCase()} denominada "${topicName}", relacionada con: ${topicDescription}`)
+    report.table("Control de asistencia", ["No.", "Funcionario", "Correo", "Estado", "Firma"],
+      attendances.map((attendance, index) => [String(index + 1), `${attendance.employee?.name ?? ""} ${attendance.employee?.lastName ?? ""}`.trim(), attendance.employee?.email ?? "", getAttendanceStatusLabel(attendance.status), "\n\n"]),
+      [1, 4, 4, 2, 3])
+    report.heading("Cierre")
+    report.paragraph("Los participantes relacionados declaran haber recibido la informacion correspondiente y firman como evidencia de asistencia y participacion en la actividad.")
+    report.signatures([{ label: "Responsable de la actividad", detail: getEmployeeFullName(responsibleEmployee) }, { label: "Representante de la empresa" }])
+    const doc = report.doc
 
     void saveCorporatePdf(doc, { documentName: "Acta de capacitación" }, `Acta_Capacitacion_${formatDate(training.date)}_${topicName.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`)
   }

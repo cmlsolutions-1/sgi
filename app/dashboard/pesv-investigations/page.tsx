@@ -3,7 +3,6 @@
 import { type FormEvent, useEffect, useState } from "react"
 import Link from "next/link"
 import { Check, Download, Edit, Eye, FileCheck2, FileSearch, MoreHorizontal, Plus, Search, Trash2, Upload } from "lucide-react"
-import autoTable from "jspdf-autotable"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -23,7 +22,7 @@ import {
 import { PesvModuleHeader } from "@/components/pesv/module-experience"
 import { KpiStrip } from "@/components/dashboard/kpi-strip"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { addSafeCloudPdfPhoto, createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE, setSafeCloudPdfCaption, setSafeCloudPdfTitle } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 import { deletePesv, pesvBlob, pesvPath, pesvRequest, savePesv, uploadPesvDocument } from "@/services/pesvService"
 import { closeInvestigationIfReady, investigationCase, investigationCatalogs, investigationPayload, investigationRecords, procedurePayload, stagePayload } from "@/lib/pesv/road-investigations-api"
@@ -192,51 +191,45 @@ export default function RoadInvestigationsPage() {
   async function downloadCase(record: RoadCase, lessonsOnly = false) {
     const lessons = record.stages.find(s => s.key === "LESSONS")
     if (lessonsOnly && !lessons) { toast.error("Registra primero las lecciones aprendidas."); return }
-    const doc = createSafeCloudPdf()
-    setSafeCloudPdfTitle(doc); doc.text(lessonsOnly ? "Lecciones aprendidas por siniestro vial" : "Investigación interna de siniestro vial", 14, 18)
-    setSafeCloudPdfCaption(doc); doc.text(`SafeCloud · PESV · ${record.consecutive}`, 14, 26)
+    const report = managementDocument(lessonsOnly ? "Lecciones aprendidas por siniestro vial" : "Investigación interna de siniestro vial", record.consecutive)
     const basic = [["Fecha y hora", `${text(record.values.occurrenceDate)} ${text(record.values.occurrenceTime)}`], ["Lugar", text(record.values.place)], ["Evento", text(record.values.name)], ["Estado", caseStatus(record)], ["Equipo investigador", `${ids(record.values.investigatorIds).map(id => personName(id, record)).join(", ")}${record.externalInvestigators.length ? ` · ${record.externalInvestigators.map(p => `${p.name} (${p.organization})`).join(", ")}` : ""}`]]
-    autoTable(doc, { startY: 32, head: [["Registro", "Información"]], body: basic, styles: { fontSize: 9 }, headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor }, columnStyles: { 0: { cellWidth: 45 } } })
+    report.table("Datos del siniestro", ["Registro", "Información"], basic, [1, 3])
     if (lessonsOnly) {
       const causes = record.stages.find(s => s.key === "CAUSES"), root = record.stages.find(s => s.key === "ROOT")
-      autoTable(doc, { head: [["Contenido", "Lección / análisis"]], body: [["¿Qué ocurrió?", text(lessons!.details.whatHappened)], ["Causas inmediatas", causes ? `${causes.notes}\n${Object.entries(causes.details).map(([k, v]) => `${factorLabels[k] ?? k}: ${text(v)}`).join("\n")}` : "Sin registrar"], ["Causa raíz", root ? `${root.notes}\n${text(root.details.analysis)}` : "Sin registrar"], ["Principales lecciones", lessons!.notes], ["Conclusiones / recomendaciones", text(lessons!.details.recommendations)]], styles: { fontSize: 9 }, headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor }, columnStyles: { 0: { cellWidth: 45 } } })
+      report.table("Lecciones y análisis", ["Contenido", "Lección / análisis"], [
+        ["¿Qué ocurrió?", text(lessons!.details.whatHappened)],
+        ["Causas inmediatas", causes ? `${causes.notes}\n${Object.entries(causes.details).map(([k, v]) => `${factorLabels[k] ?? k}: ${text(v)}`).join("\n")}` : "Sin registrar"],
+        ["Causa raíz", root ? `${root.notes}\n${text(root.details.analysis)}` : "Sin registrar"],
+        ["Principales lecciones", lessons!.notes], ["Conclusiones / recomendaciones", text(lessons!.details.recommendations)],
+      ], [1, 3])
     } else {
-      autoTable(doc, { head: [["Campo", "Reporte del siniestro"]], body: referenceLabels(reportKind, record.values, record.links), styles: { fontSize: 9 }, columnStyles: { 0: { cellWidth: 55 } } })
-      autoTable(doc, { head: [["Campo", "Procedimiento aplicado"]], body: referenceLabels(procedureKind, record.procedureSnapshot, record.links), styles: { fontSize: 9 } })
-      if (record.stages.length) autoTable(doc, { head: [["Fecha", "Etapa", "Análisis"]], body: record.stages.map(s => [s.date, stageDefinitions.find(d => d.key === s.key)!.title, `${s.notes}\n${Object.entries(s.details).map(([k, v]) => `${factorLabels[k] ?? detailLabels[k] ?? k}: ${text(v)}`).join("\n")}\nResponsable: ${personName(s.authorId, record)}`]), styles: { fontSize: 8 } })
+      report.table("Reporte del siniestro", ["Campo", "Información"], referenceLabels(reportKind, record.values, record.links), [1, 3])
+      report.table("Procedimiento aplicado", ["Campo", "Información"], referenceLabels(procedureKind, record.procedureSnapshot, record.links), [1, 3])
+      report.table("Etapas de la investigación", ["Fecha", "Etapa", "Análisis"], record.stages.map(s => [s.date, stageDefinitions.find(d => d.key === s.key)!.title, `${s.notes}\n${Object.entries(s.details).map(([k, v]) => `${factorLabels[k] ?? detailLabels[k] ?? k}: ${text(v)}`).join("\n")}\nResponsable: ${personName(s.authorId, record)}`]), [1, 2, 4])
     }
-    if (record.actions.length) autoTable(doc, { head: [["Tipo / acción", "Responsable", "Plazo", "Eficacia"]], body: record.actions.map(a => [`${a.type}: ${a.description}`, personName(a.responsibleId, record), a.dueDate, actionState(a, record.evidence)]), styles: { fontSize: 8 } })
-    if (record.diffusions.length) autoTable(doc, { head: [["Fecha", "Divulgación", "Destinatarios / responsable CSV"]], body: record.diffusions.map(d => [d.date, `${d.medium}\n${d.observations}`, `${d.audience}\n${personName(d.csvResponsibleId, record)}`]), styles: { fontSize: 8 } })
+    report.table("Acciones", ["Tipo / acción", "Responsable", "Plazo", "Eficacia"], record.actions.map(a => [`${a.type}: ${a.description}`, personName(a.responsibleId, record), a.dueDate, actionState(a, record.evidence)]), [3, 2, 1, 2])
+    report.table("Divulgaciones", ["Fecha", "Divulgación", "Destinatarios / responsable CSV"], record.diffusions.map(d => [d.date, `${d.medium}\n${d.observations}`, `${d.audience}\n${personName(d.csvResponsibleId, record)}`]), [1, 3, 3])
     if (!lessonsOnly) {
-      const followUps = record.actions.flatMap(a => a.followUps.map(f => [a.description, f.date, `${f.progress}%`, f.notes]))
-      const evaluations = record.actions.flatMap(a => a.evaluations.map(e => [a.description, e.date, e.result, `${personName(e.evaluatorId, record)}\n${e.observations}`]))
-      if (followUps.length) autoTable(doc, { head: [["Acción", "Fecha", "Avance", "Seguimiento"]], body: followUps, styles: { fontSize: 8 } })
-      if (evaluations.length) autoTable(doc, { head: [["Acción", "Fecha", "Resultado", "Evaluación de eficacia"]], body: evaluations, styles: { fontSize: 8 } })
-      if (record.evidence.length) autoTable(doc, { head: [["Evidencia", "Fecha de carga"]], body: record.evidence.map(e => [e.name, e.uploadedAt.slice(0, 10)]), styles: { fontSize: 8 } })
+      report.table("Seguimientos", ["Acción", "Fecha", "Avance", "Seguimiento"], record.actions.flatMap(a => a.followUps.map(f => [a.description, f.date, `${f.progress}%`, f.notes])), [3, 1, 1, 3])
+      report.table("Evaluaciones de eficacia", ["Acción", "Fecha", "Resultado", "Evaluación"], record.actions.flatMap(a => a.evaluations.map(e => [a.description, e.date, e.result, `${personName(e.evaluatorId, record)}\n${e.observations}`])), [3, 1, 2, 3])
+      report.table("Evidencias", ["Evidencia", "Fecha de carga"], record.evidence.map(e => [e.name, e.uploadedAt.slice(0, 10)]), [3, 1])
     }
     for (const photo of record.evidence.filter(e => e.mime.startsWith("image/") && (!e.targetId || record.stages.some(s => s.key === "EVIDENCE" && s.id === e.targetId))).slice(0, 4)) {
       try {
         const url = URL.createObjectURL(await pesvBlob(photo.url, photo.mime))
         const img = await new Promise<HTMLImageElement>((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = reject; image.src = url }).finally(() => URL.revokeObjectURL(url))
         const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight; canvas.getContext("2d")!.drawImage(img, 0, 0)
-        doc.addPage()
-        addSafeCloudPdfPhoto(doc, { dataUrl: canvas.toDataURL("image/jpeg"), format: "JPEG", sourceWidth: img.naturalWidth, sourceHeight: img.naturalHeight, caption: photo.name, y: 18 })
+        report.newPage(); report.image(canvas.toDataURL("image/jpeg"), "JPEG", photo.name)
       } catch { toast.error(`No se pudo incluir la imagen ${photo.name} en el PDF.`) }
     }
+    const doc = report.doc
     const documentName = lessonsOnly ? "Lecciones aprendidas del siniestro vial" : "Investigación de siniestro vial"
     void saveCorporatePdf(doc, { documentName }, `${lessonsOnly ? "lecciones-aprendidas" : "investigacion"}-${record.consecutive}.pdf`)
   }
   function downloadProcedure(record: RecordItem) {
-    const doc = createSafeCloudPdf()
-    setSafeCloudPdfTitle(doc)
-    doc.text("Procedimiento de investigación vial", 14, 18)
-    autoTable(doc, {
-      startY: 26,
-      head: [["Campo", "Información"]],
-      body: referenceLabels(procedureKind, record.values, record.links),
-      headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor },
-      styles: { fontSize: 9 },
-    })
+    const report = managementDocument("Procedimiento de investigación vial", text(record.values.name))
+    report.table("Procedimiento", ["Campo", "Información"], referenceLabels(procedureKind, record.values, record.links), [1, 3])
+    const doc = report.doc
     void saveCorporatePdf(doc, { documentName: "Procedimiento de investigación vial" }, "procedimiento-investigacion-vial.pdf")
   }
   const visibleCases = store.cases.filter(r => `${r.consecutive} ${text(r.values.name)} ${text(r.values.place)}`.toLowerCase().includes(search.toLowerCase()) && (!filter || (filter === "closed" ? Boolean(r.closedAt) : !r.closedAt)))

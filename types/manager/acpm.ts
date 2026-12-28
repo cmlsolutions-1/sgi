@@ -14,6 +14,7 @@ export type AcpmEmployeeSummary = {
 export type Acpm = {
   id: string
   companyId: string
+  consecutive: string | null
   year: number
   type: AcpmType
   origin: AcpmOrigin

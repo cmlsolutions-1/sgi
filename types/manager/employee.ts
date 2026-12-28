@@ -20,7 +20,7 @@ export type EmployeeCityOption = EmployeeCatalogOption & {
 export type EmployeeArlRiskLevel = "RIESGO_I" | "RIESGO_II" | "RIESGO_III" | "RIESGO_IV" | "RIESGO_V"
 export type EmployeeGender = "MASCULINO" | "FEMENINO"
 export type EmployeeContractType = "INDEFINIDO" | "FIJO" | "SERVICIOS"
-export type EmployeeDocumentType = "CC" | "TI" | "RC" | "CE" | "PP"
+export type EmployeeDocumentType = "CC" | "TI" | "RC" | "CE" | "PP" | "PPT"
 export type EmployeeDataAuthorizationStatus =
   | "PENDING"
   | "SENT"

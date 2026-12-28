@@ -1,6 +1,5 @@
-import autoTable from "jspdf-autotable"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { addSafeCloudPdfHeading, createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 export type DateRangeMode = "all" | "bimester" | "quarter" | "custom"
 
@@ -140,26 +139,10 @@ export function buildReportPdf<T>({
   rows: T[]
   columns: Array<PdfTableColumn<T>>
 }) {
-  const doc = createSafeCloudPdf({ format: "letter" })
-  let y = addSafeCloudPdfHeading(doc, title, subtitle)
-
-  if (summary?.length) {
-    autoTable(doc, {
-      startY: y,
-      head: [["Indicador", "Valor"]],
-      body: summary.map(([label, value]) => [label, String(value)]),
-      styles: { fontSize: SAFE_CLOUD_PDF_STYLE.captionSize },
-      margin: { left: 14, right: 14 },
-    })
-    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 8
-  }
-
-  autoTable(doc, {
-    startY: y,
-    head: [columns.map((column) => column.header)],
-    body: rows.map((row) => columns.map((column) => String(column.value(row) ?? ""))),
-    styles: { fontSize: SAFE_CLOUD_PDF_STYLE.captionSize },
-  })
+  const report = managementDocument(title, subtitle || "", { landscape: columns.length > 5 })
+  if (summary?.length) report.table("Resumen", ["Indicador", "Valor"], summary.map(([label, value]) => [label, String(value)]), [2, 1])
+  report.table("Detalle del reporte", columns.map(column => column.header), rows.map(row => columns.map(column => String(column.value(row) ?? ""))))
+  const doc = report.doc
 
   void saveCorporatePdf(doc, { documentName: title }, filename)
 }

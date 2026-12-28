@@ -1,4 +1,6 @@
 import { apiFetch } from "@/lib/apiClient"
+import { downloadCorporatePdfBlob } from "@/lib/pdf/safecloud-corporate-pdf"
+import { useAuthStore } from "@/store/auth.store"
 
 export const pesvResources = {
   responsible: "/api/pesv/responsible",
@@ -144,8 +146,17 @@ export async function pesvBlob(url: string, mimeType?: string): Promise<Blob> {
   return withMime(await response.blob())
 }
 export function pesvDocumentUrl(resource: PesvResource, id: string, documentId: string) { return `${pesvPath(resource, id)}/documents/${encodeURIComponent(documentId)}` }
-export async function downloadPesv(url: string, name: string) {
+export async function downloadPesv(url: string, name: string, documentName = "Plan Estratégico de Seguridad Vial") {
+  const session = useAuthStore.getState()
   const blob = await pesvBlob(url)
+  const current = useAuthStore.getState()
+  if (session.company?.id !== current.company?.id || session.accessToken !== current.accessToken) throw new Error("La empresa cambió. Descarga nuevamente el documento.")
+  // Only generated exports receive a header. Uploaded and signed files stay intact.
+  const pathname = new URL(url, window.location.origin).pathname
+  if (/\/(export|designation\.pdf)$/.test(pathname)) {
+    await downloadCorporatePdfBlob(blob, { documentName }, name)
+    return
+  }
   const href = URL.createObjectURL(blob), link = document.createElement("a")
   link.href = href; link.download = name; link.click()
   setTimeout(() => URL.revokeObjectURL(href), 1000)

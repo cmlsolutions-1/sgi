@@ -1,7 +1,7 @@
 import { apiFetch } from "@/lib/apiClient"
 import { listEmployees } from "@/services/employeeService"
 import { downloadCorporatePdfBlob } from "@/lib/pdf/safecloud-corporate-pdf"
-import { applySafeCloudPdfDefaults } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 import type { Employee } from "@/types/manager/employee"
 import type {
   DataAuthorizationStatus,
@@ -441,12 +441,6 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-async function loadPublicImageDataUrl(path: string) {
-  const res = await fetch(path)
-  if (!res.ok) return null
-  return blobToDataUrl(await res.blob())
-}
-
 function certificateFilename(consent: EmployeeDataConsent) {
   const employeeName = `${consent.employee.name} ${consent.employee.lastName}`
     .trim()
@@ -460,133 +454,28 @@ function certificateFilename(consent: EmployeeDataConsent) {
 }
 
 export async function downloadConsentCertificate(consent: EmployeeDataConsent) {
-  const [{ default: jsPDF }, signatureEvidence] = await Promise.all([
-    import("jspdf"),
-    downloadConsentEvidence(consent.employeeId, "SIGNATURE"),
-  ])
+  const signatureEvidence = await downloadConsentEvidence(consent.employeeId, "SIGNATURE")
   const signatureDataUrl = await blobToDataUrl(signatureEvidence.blob)
-  const logoDataUrl = await loadPublicImageDataUrl("/SGI-nube.png").catch(() => null)
-  const doc = applySafeCloudPdfDefaults(new jsPDF({ unit: "mm", format: "letter", putOnlyUsedFonts: true, compress: true }))
-  const pageWidth = doc.internal.pageSize.getWidth()
-  const pageHeight = doc.internal.pageSize.getHeight()
-  const margin = 14
-  const contentWidth = pageWidth - margin * 2
-  let y = margin
-
-  const ensureSpace = (height: number) => {
-    if (y + height > pageHeight - margin) {
-      doc.addPage()
-      y = margin
-    }
-  }
-
-  const addWrappedText = (text: string, x: number, width: number, lineHeight = 5) => {
-    const lines = doc.splitTextToSize(text || "No registrado", width) as string[]
-    ensureSpace(lines.length * lineHeight + 2)
-    doc.text(lines, x, y)
-    y += lines.length * lineHeight
-  }
-
-  const addSectionTitle = (title: string) => {
-    ensureSpace(14)
-    doc.setFillColor(236, 244, 255)
-    doc.roundedRect(margin, y, contentWidth, 8, 2, 2, "F")
-    doc.setTextColor(30, 64, 175)
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(10)
-    doc.text(title, margin + 4, y + 5.5)
-    y += 13
-    doc.setTextColor(15, 23, 42)
-  }
-
-  const addInfoRow = (label: string, value: string, x: number, rowY: number, width: number) => {
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(8)
-    doc.setTextColor(71, 85, 105)
-    doc.text(label, x, rowY)
-    doc.setFont("helvetica", "normal")
-    doc.setFontSize(9)
-    doc.setTextColor(15, 23, 42)
-    doc.text(doc.splitTextToSize(value || "No registrado", width), x, rowY + 5)
-  }
-
-  if (logoDataUrl) {
-    doc.addImage(logoDataUrl, "PNG", margin, y, 16, 16)
-  }
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(14)
-  doc.setTextColor(15, 23, 42)
-  doc.text("SafeCloud - Sistema de Gestión Integral", logoDataUrl ? margin + 20 : margin, y + 6)
-  doc.setFontSize(11)
-  doc.setFont("helvetica", "normal")
-  doc.text("Constancia de autorización para el tratamiento de datos personales", logoDataUrl ? margin + 20 : margin, y + 13)
-  y += 26
-
-  addSectionTitle("Datos básicos del titular")
-  const leftX = margin
-  const rightX = margin + contentWidth / 2 + 4
-  const colWidth = contentWidth / 2 - 8
   const fullName = `${consent.employee.name} ${consent.employee.lastName}`.trim() || "No registrado"
   const document = `${consent.employee.documentType || "Documento"} ${consent.documentNumberMasked || consent.employee.documentNumberMasked}`
-  const firstRowY = y
-  addInfoRow("Titular", fullName, leftX, firstRowY, colWidth)
-  addInfoRow("Documento", document, rightX, firstRowY, colWidth)
-  y += 17
-  const secondRowY = y
-  addInfoRow("Fecha de nacimiento", formatCertificateDate(consent.employee.birthDate), leftX, secondRowY, colWidth)
-  addInfoRow("Empresa", consent.employee.companyName || "Empresa actual", rightX, secondRowY, colWidth)
-  y += 17
-  const thirdRowY = y
-  addInfoRow("Correo electrónico", consent.employee.email || "No registrado", leftX, thirdRowY, colWidth)
-  addInfoRow("Celular", consent.employee.phone || "No registrado", rightX, thirdRowY, colWidth)
-  y += 16
-
-  addSectionTitle("Información de la autorización")
-  const authRowY = y
-  addInfoRow("Documento autorizado", consent.template.title, leftX, authRowY, colWidth)
-  addInfoRow("Versión aceptada", consent.templateVersion, rightX, authRowY, colWidth)
-  y += 17
-  const acceptRowY = y
-  addInfoRow("Fecha y hora de aceptación", formatCertificateDateTime(consent.acceptedAt), leftX, acceptRowY, colWidth)
-  addInfoRow("Método de validación", "Documento y fecha de nacimiento", rightX, acceptRowY, colWidth)
-  y += 17
-  const idRowY = y
-  addInfoRow("Identificador de autorización", consent.verificationCode || consent.id, leftX, idRowY, colWidth)
-  addInfoRow("Estado", dataAuthorizationStatusLabels[consent.status], rightX, idRowY, colWidth)
-  y += 16
-
-  addSectionTitle("Texto autorizado")
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(9)
-  doc.setTextColor(30, 41, 59)
-  addWrappedText(consent.template.content, margin, contentWidth, 5)
-  y += 4
-
-  addSectionTitle("Evidencia técnica")
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(8.5)
-  addWrappedText(`Hash de evidencia SHA-256: ${consent.evidenceHash || "No registrado"}`, margin, contentWidth, 4.5)
-  addWrappedText(`Archivo de firma: ${signatureEvidence.filename}`, margin, contentWidth, 4.5)
-  y += 5
-
-  addSectionTitle("Firma del titular")
-  ensureSpace(45)
-  doc.setDrawColor(203, 213, 225)
-  doc.roundedRect(margin, y, contentWidth, 34, 2, 2, "S")
-  const imageFormat = signatureEvidence.blob.type.includes("jpeg") ? "JPEG" : "PNG"
-  doc.addImage(signatureDataUrl, imageFormat, margin + 8, y + 4, contentWidth - 16, 22, undefined, "FAST")
-  y += 40
-  doc.setDrawColor(15, 23, 42)
-  doc.line(margin + 28, y, pageWidth - margin - 28, y)
-  doc.setFont("helvetica", "bold")
-  doc.setFontSize(9)
-  doc.text(fullName, pageWidth / 2, y + 5, { align: "center" })
-  doc.setFont("helvetica", "normal")
-  doc.setFontSize(8)
-  doc.setTextColor(71, 85, 105)
-  doc.text("Firma electrónica manuscrita del titular", pageWidth / 2, y + 10, { align: "center" })
-
-  const blob = doc.output("blob")
+  const report = managementDocument("Constancia de autorización para el tratamiento de datos personales", fullName)
+  report.table("Datos básicos del titular", ["Campo", "Información"], [
+    ["Titular", fullName], ["Documento", document], ["Fecha de nacimiento", formatCertificateDate(consent.employee.birthDate)],
+    ["Empresa", consent.employee.companyName || "Empresa actual"], ["Correo electrónico", consent.employee.email || "No registrado"],
+    ["Celular", consent.employee.phone || "No registrado"],
+  ], [1, 2])
+  report.table("Información de la autorización", ["Campo", "Información"], [
+    ["Documento autorizado", consent.template.title], ["Versión aceptada", consent.templateVersion],
+    ["Fecha y hora de aceptación", formatCertificateDateTime(consent.acceptedAt)], ["Método de validación", "Documento y fecha de nacimiento"],
+    ["Identificador de autorización", consent.verificationCode || consent.id], ["Estado", dataAuthorizationStatusLabels[consent.status]],
+  ], [1, 2])
+  report.heading("Texto autorizado"); report.paragraph(consent.template.content)
+  report.heading("Evidencia técnica")
+  report.paragraph(`Hash de evidencia SHA-256: ${consent.evidenceHash || "No registrado"}`, "note")
+  report.paragraph(`Archivo de firma: ${signatureEvidence.filename}`, "note")
+  report.heading("Firma del titular")
+  report.signatureImage(signatureDataUrl, signatureEvidence.blob.type.includes("jpeg") ? "JPEG" : "PNG", fullName, "Firma electrónica manuscrita del titular")
+  const blob = report.blob()
   const filename = certificateFilename(consent)
   await downloadCorporatePdfBlob(blob, {
     documentName: "Constancia de autorización para el tratamiento de datos personales",

@@ -388,7 +388,7 @@ function InvestigationDialog({
     setForm((current) => ({
       ...current,
       acpmId,
-      acpmReference: acpm ? `ACPM-${acpm.year} - ${acpm.name}` : "",
+      acpmReference: acpm ? `${acpm.consecutive || "Sin consecutivo"} - ${acpm.name}` : "",
     }))
   }
 
@@ -655,7 +655,7 @@ function InvestigationDialog({
                       <SelectTrigger className="h-10 w-full" aria-label="ACPM relacionada"><SelectValue placeholder="Selecciona ACPM relacionada" /></SelectTrigger>
                       <SelectContent>
                       {acpms.map((acpm) => (
-                        <SelectItem key={acpm.id} value={acpm.id}>{acpm.year} - {acpm.name}</SelectItem>
+                        <SelectItem key={acpm.id} value={acpm.id}>{acpm.consecutive || "Sin consecutivo"} - {acpm.name}</SelectItem>
                       ))}
                       </SelectContent>
                     </Select> : <p className="text-sm text-muted-foreground">No hay ACPM disponibles.</p>}

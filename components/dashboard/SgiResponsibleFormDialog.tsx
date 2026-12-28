@@ -5,7 +5,7 @@ import { Download, FileText, ShieldCheck, UserCheck } from "lucide-react"
 import type { SessionCompany } from "@/store/auth.store"
 import { toast } from "sonner"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -156,99 +156,20 @@ export function SgiResponsibleFormDialog({
     if (company?.id) window.localStorage.setItem(`sgiResponsible:${company.id}:legalRepresentativeName`, legalRepresentativeName.trim())
     const companyNit = company?.nit?.trim() || ""
 
-    const doc = createSafeCloudPdf()
-    const marginX = 22
-    const pageWidth = doc.internal.pageSize.getWidth()
-    const pageHeight = doc.internal.pageSize.getHeight()
-    const contentWidth = pageWidth - marginX * 2
-    let y = 24
+    const report = managementDocument("Designación del responsable del SG-SST", companyName.trim())
+    if (!companyNit) report.paragraph("BORRADOR - NIT de la empresa pendiente de verificacion. No corresponde a una designacion definitiva.", "note")
+    report.paragraph("El presente documento tiene como proposito oficializar el nombramiento del responsable del diseno y planeacion del Sistema de Gestion de Seguridad y Salud en el Trabajo al interior de la empresa como cumplimiento del Sistema de Gestion de Seguridad y Salud en el Trabajo bajo la normativa del Decreto 1072 del 2015 y la Resolucion 0312 de 2019.")
+    report.paragraph(`El Representante Legal de ${companyName.trim()} designa responsable del Diseno y planeacion del SG-SST a ${responsibleName}, quien debera:`)
+    for (const [index, responsibility] of SGI_RESPONSIBLE_RESPONSIBILITIES.entries()) report.paragraph(`${index + 1}. ${responsibility}`)
+    report.paragraph(`Para constancia se firma el ${formatSgiSignatureDate(signatureDate)}.`)
+    report.signatures([
+      { label: "Representante legal", detail: legalRepresentativeName.trim(), date: formatSgiSignatureDate(signatureDate) },
+      { label: getEmployeePosition(selectedEmployee), detail: responsibleName, date: formatSgiSignatureDate(signatureDate) },
+    ])
+    const doc = report.doc
 
-    function addWrappedText(text: string, options?: { fontSize?: number; lineHeight?: number; align?: "left" | "center" }) {
-      const fontSize = options?.fontSize ?? 11
-      const lineHeight = options?.lineHeight ?? 6
-      const align = options?.align ?? "left"
-      doc.setFontSize(fontSize)
-      const lines = doc.splitTextToSize(text, contentWidth)
-
-      lines.forEach((line: string) => {
-        if (y > pageHeight - 28) {
-          doc.addPage()
-          y = 24
-        }
-        doc.text(line, align === "center" ? pageWidth / 2 : marginX, y, { align })
-        y += lineHeight
-      })
-    }
-
-    doc.setFont("helvetica", "bold")
-    addWrappedText("DESIGNACION DEL RESPONSABLE DEL SISTEMA DE GESTION DE LA SEGURIDAD Y SALUD EN EL TRABAJO", {
-      fontSize: 13,
-      lineHeight: 7,
-      align: "center",
-    })
-
-    y += 10
-    doc.setFont("helvetica", "normal")
-    if (!companyNit) {
-      doc.setTextColor(160, 85, 10)
-      addWrappedText("BORRADOR - NIT de la empresa pendiente de verificacion. No corresponde a una designacion definitiva.", { fontSize: 10, lineHeight: 6 })
-      doc.setTextColor(0, 0, 0)
-      y += 6
-    }
-    addWrappedText(
-      "El presente documento tiene como proposito oficializar el nombramiento del responsable del diseno y planeacion del Sistema de Gestion de Seguridad y Salud en el Trabajo al interior de la empresa como cumplimiento del Sistema de Gestion de Seguridad y Salud en el Trabajo bajo la normativa del Decreto 1072 del 2015 y la Resolucion 0312 de 2019.",
-      { lineHeight: 6.5 },
-    )
-
-    y += 6
-    addWrappedText(
-      `El Representante Legal de ${companyName.trim()} designa responsable del Diseno y planeacion del SG-SST a ${responsibleName}, quien debera:`,
-      { lineHeight: 6.5 },
-    )
-
-    y += 4
-    SGI_RESPONSIBLE_RESPONSIBILITIES.forEach((responsibility) => {
-      const lines = doc.splitTextToSize(responsibility, contentWidth - 8)
-      lines.forEach((line: string, index: number) => {
-        if (y > pageHeight - 28) {
-          doc.addPage()
-          y = 24
-        }
-        doc.text(index === 0 ? "-" : " ", marginX, y)
-        doc.text(line, marginX + 6, y)
-        y += 6
-      })
-    })
-
-    y += 8
-    addWrappedText(`Para constancia se firma el ${formatSgiSignatureDate(signatureDate)}.`, { lineHeight: 6.5 })
-
-    if (y > pageHeight - 75) {
-      doc.addPage()
-      y = 34
-    } else {
-      y += 28
-    }
-
-    const leftX = marginX
-    const rightX = pageWidth / 2 + 12
-    const signatureWidth = 72
-
-    doc.line(leftX, y, leftX + signatureWidth, y)
-    doc.line(rightX, y, rightX + signatureWidth, y)
-
-    y += 7
-    doc.setFont("helvetica", "bold")
-    doc.text(legalRepresentativeName.trim().toUpperCase(), leftX, y)
-    doc.text(responsibleName.toUpperCase(), rightX, y)
-
-    y += 6
-    doc.setFont("helvetica", "normal")
-    doc.text("REPRESENTANTE LEGAL", leftX, y)
-    doc.text(getEmployeePosition(selectedEmployee).toUpperCase(), rightX, y)
-
-    await saveCorporatePdf(doc, { documentName: "Designación de Responsable SG-SST", companyName, nit: companyNit || "Pendiente de verificación", ...(!companyNit ? { version: "BORRADOR" } : {}) }, `${!companyNit ? "borrador-" : ""}designacion-responsable-sgi-${safeFilename(responsibleName || "responsable")}.pdf`)
-    toast.success(companyNit ? "Documento de designación generado" : "Borrador generado con NIT pendiente de verificación")
+    const downloaded = await saveCorporatePdf(doc, { documentName: "Designación de Responsable SG-SST", companyName, nit: companyNit || "Pendiente de verificación", ...(!companyNit ? { version: "BORRADOR" } : {}) }, `${!companyNit ? "borrador-" : ""}designacion-responsable-sgi-${safeFilename(responsibleName || "responsable")}.pdf`)
+    if (downloaded) toast.success(companyNit ? "Documento de designación generado" : "Borrador generado con NIT pendiente de verificación")
   }
 
 

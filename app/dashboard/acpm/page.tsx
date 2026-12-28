@@ -20,7 +20,6 @@ import {
   Upload,
   UserRound,
 } from "lucide-react"
-import autoTable from "jspdf-autotable"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
@@ -28,7 +27,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { KpiStrip } from "@/components/dashboard/kpi-strip"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 import {
   Dialog,
   DialogContent,
@@ -287,6 +286,7 @@ function AcpmDialog({
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/40 px-6 py-5">
+            {editing && <InfoBlock label="Consecutivo" value={acpm?.consecutive || "Sin consecutivo"} />}
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <FormSectionTitle icon="details" title="Datos generales" description="Identifica el tipo, origen y vigencia de la acción." tone="blue" />
               <div className="grid gap-4 sm:grid-cols-2">
@@ -645,6 +645,7 @@ function DetailDialog({
           <DetailDialogHeading icon="acpm" tone="blue" title="Detalle ACPM" description="Consulta la no conformidad, los seguimientos y la evidencia registrada." />
         </DialogHeader>
         <div className="record-detail-body space-y-5">
+          <InfoBlock label="Consecutivo" value={acpm.consecutive || "Sin consecutivo"} />
           <div className="grid gap-4 md:grid-cols-4">
             <InfoBlock label="Tipo" value={typeLabel(acpm.type)} />
             <InfoBlock label="Origen" value={originLabel(acpm.origin)} />
@@ -1081,135 +1082,29 @@ export default function AcpmPage() {
 
   async function generateDocument(acpm: Acpm) {
     const followUps = followUpsByAcpm[acpm.id] ?? (await loadFollowUps(acpm.id))
-    const doc = createSafeCloudPdf()
-    const pageWidth = doc.internal.pageSize.getWidth()
-    const pageHeight = doc.internal.pageSize.getHeight()
-    const margin = 14
-    const contentWidth = pageWidth - margin * 2
-    const primaryColor: [number, number, number] = [31, 92, 77]
-    const softColor: [number, number, number] = [235, 244, 241]
-    let y = 16
+    const report = managementDocument("Documento ACPM", acpm.name)
+    report.table("Datos generales", ["Campo", "Información"], [
+      ["Consecutivo", acpm.consecutive || "Sin consecutivo"], ["Año", String(acpm.year)],
+      ["Fecha de detección", formatDate(acpm.detectionDate)], ["Tipo", typeLabel(acpm.type)],
+      ["Origen", originLabel(acpm.origin)], ["Nombre", acpm.name], ["Responsable", employeeName(acpm.responsibleEmployee)],
+      ["Fecha límite", formatDate(acpm.dueDate)], ["Avance", `${acpm.currentCompletionPercentage}%`],
+      ["Estado", getVisualStatus(acpm, closureEvidenceByAcpm[acpm.id] ?? [])],
+    ], [1, 2])
+    report.heading("Descripción"); report.paragraph(acpm.description)
+    if (acpm.nonConformityDescription?.trim()) { report.heading("No conformidad"); report.paragraph(acpm.nonConformityDescription) }
+    report.table("Origen y documento relacionado", ["Campo", "Información"], [
+      ["Fecha de detección", formatDate(acpm.detectionDate)], ["Fuente", originLabel(acpm.origin)],
+      ["Documento relacionado", acpm.relatedDocument || "No registrado"],
+    ], [1, 2])
+    report.table("Seguimientos", ["Fecha", "Avance", "Observaciones", "Evidencia"], followUps.length
+      ? followUps.map(item => [formatDate(item.followUpDate), `${item.completionPercentage}%`, item.observations, item.evidence || ""])
+      : [["Sin seguimiento", "0%", "No hay seguimientos registrados", ""]], [1, 1, 3, 2])
+    report.heading("Cierre")
+    report.paragraph("La no conformidad se considera cerrada cuando el seguimiento alcanza el 100% y se carga la evidencia de cierre.")
+    report.signatures([{ label: "Responsable", detail: employeeName(acpm.responsibleEmployee) }, { label: "Aprobación / cierre" }])
+    const doc = report.doc
 
-    function ensureSpace(requiredHeight: number) {
-      if (y + requiredHeight <= pageHeight - 22) return
-      doc.addPage()
-      y = 18
-    }
-
-    function sectionTitle(title: string) {
-      ensureSpace(12)
-      doc.setFillColor(...softColor)
-      doc.setDrawColor(210, 226, 220)
-      doc.roundedRect(margin, y, contentWidth, 9, 2, 2, "FD")
-      doc.setFont("helvetica", "bold")
-      doc.setFontSize(10)
-      doc.setTextColor(...primaryColor)
-      doc.text(title.toUpperCase(), margin + 3, y + 6)
-      y += 14
-    }
-
-    function paragraph(text: string) {
-      const lines = doc.splitTextToSize(text, contentWidth)
-      ensureSpace(lines.length * 5 + 2)
-      doc.setFont("helvetica", "normal")
-      doc.setFontSize(9)
-      doc.setTextColor(30, 41, 59)
-      doc.text(lines, margin, y)
-      y += lines.length * 5 + 3
-    }
-
-    doc.setFillColor(...primaryColor)
-    doc.roundedRect(margin, y, contentWidth, 25, 3, 3, "F")
-    doc.setTextColor(255, 255, 255)
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(15)
-    doc.text("DOCUMENTO ACPM", margin + 5, y + 9)
-    doc.setFont("helvetica", "normal")
-    doc.setFontSize(9)
-    doc.text(acpm.name, margin + 5, y + 16)
-    doc.text(`Fecha de generacion: ${formatDate(new Date().toISOString())}`, pageWidth - margin - 5, y + 16, {
-      align: "right",
-    })
-    y += 33
-
-    sectionTitle("Datos generales")
-    autoTable(doc, {
-      startY: y,
-      theme: "grid",
-      margin: { left: margin, right: margin },
-      body: [
-        ["Ano", String(acpm.year)],
-        ["Fecha deteccion", formatDate(acpm.detectionDate)],
-        ["Tipo", typeLabel(acpm.type)],
-        ["Origen", originLabel(acpm.origin)],
-        ["Nombre", acpm.name],
-        ["Responsable", employeeName(acpm.responsibleEmployee)],
-        ["Fecha limite", formatDate(acpm.dueDate)],
-        ["Avance", `${acpm.currentCompletionPercentage}%`],
-        ["Estado", getVisualStatus(acpm, closureEvidenceByAcpm[acpm.id] ?? [])],
-      ],
-      styles: { font: "helvetica", fontSize: 8.5, cellPadding: 2.5, lineColor: [220, 226, 224], lineWidth: 0.1 },
-      columnStyles: { 0: { fontStyle: "bold", fillColor: [248, 250, 252], cellWidth: 48 }, 1: { cellWidth: contentWidth - 48 } },
-    })
-    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 8
-
-    sectionTitle("Descripcion")
-    paragraph(acpm.description)
-
-    sectionTitle("No conformidad")
-    paragraph(acpm.nonConformityDescription)
-    autoTable(doc, {
-      startY: y,
-      theme: "grid",
-      margin: { left: margin, right: margin },
-      body: [
-        ["Fecha deteccion", formatDate(acpm.detectionDate)],
-        ["Fuente", originLabel(acpm.origin)],
-        ["Documento relacionado", acpm.relatedDocument || "No registrado"],
-      ],
-      styles: { font: "helvetica", fontSize: 8.5, cellPadding: 2.5, lineColor: [220, 226, 224], lineWidth: 0.1 },
-      columnStyles: { 0: { fontStyle: "bold", fillColor: [248, 250, 252], cellWidth: 48 }, 1: { cellWidth: contentWidth - 48 } },
-    })
-    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 8
-
-    sectionTitle("Seguimientos")
-    autoTable(doc, {
-      startY: y,
-      theme: "grid",
-      margin: { left: margin, right: margin },
-      head: [["Fecha", "Avance", "Observaciones", "Evidencia"]],
-      body: followUps.length
-        ? followUps.map((followUp) => [
-            formatDate(followUp.followUpDate),
-            `${followUp.completionPercentage}%`,
-            followUp.observations,
-            followUp.evidence || "",
-          ])
-        : [["Sin seguimiento", "0%", "No hay seguimientos registrados", ""]],
-      styles: { font: "helvetica", fontSize: 8, cellPadding: 2.2, lineColor: [220, 226, 224], lineWidth: 0.1 },
-      headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: "bold" },
-      columnStyles: {
-        0: { cellWidth: 26 },
-        1: { cellWidth: 22, halign: "center" },
-        2: { cellWidth: 80 },
-        3: { cellWidth: contentWidth - 128 },
-      },
-    })
-    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 12
-
-    sectionTitle("Cierre y firma")
-    paragraph("La no conformidad se considera cerrada cuando el seguimiento alcanza el 100% con evidencia registrada.")
-    ensureSpace(30)
-    doc.setDrawColor(120, 130, 140)
-    doc.line(margin, y + 18, margin + 78, y + 18)
-    doc.line(pageWidth - margin - 78, y + 18, pageWidth - margin, y + 18)
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(8.5)
-    doc.setTextColor(30, 41, 59)
-    doc.text("Responsable", margin, y + 24)
-    doc.text("Aprobacion / cierre", pageWidth - margin - 78, y + 24)
-
-    void saveCorporatePdf(doc, { documentName: "Acción Correctiva, Preventiva o de Mejora (ACPM)" }, `ACPM_${acpm.year}_${acpm.name.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`)
+    void saveCorporatePdf(doc, { documentName: "Acción Correctiva, Preventiva o de Mejora (ACPM)", code: acpm.consecutive || undefined }, `${(acpm.consecutive || `ACPM_${acpm.year}`).replace(/[^a-zA-Z0-9_-]+/g, "_")}_${acpm.name.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`)
   }
 
   const stats = useMemo(() => {
@@ -1372,6 +1267,7 @@ export default function AcpmPage() {
                   <CardContent className="space-y-4 p-5">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0">
+                        <p className="mb-1 break-words text-xs font-semibold text-primary">{acpm.consecutive || "Sin consecutivo"}</p>
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="font-semibold text-foreground">{acpm.name}</h3>
                           <Badge variant="outline" className={getVisualStatusClassName(acpm, closureEvidences)}>
@@ -1422,6 +1318,7 @@ export default function AcpmPage() {
                   return (
                   <tr key={acpm.id} className="align-middle">
                     <td className="px-4 py-3">
+                      <p className="max-w-[280px] break-words text-xs font-semibold text-primary">{acpm.consecutive || "Sin consecutivo"}</p>
                       <p className="max-w-[280px] truncate font-medium text-foreground">{acpm.name}</p>
                       <p className="max-w-[280px] truncate text-muted-foreground">{acpm.description}</p>
                     </td>

@@ -17,7 +17,7 @@ import {
   type PreventiveProcedureFilled,
 } from "@/lib/preventive-procedure-storage"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf, setSafeCloudPdfBody, setSafeCloudPdfSection, setSafeCloudPdfTitle } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -84,65 +84,23 @@ export default function DocumentFormPreventiveProcedure({
   }
 
   const generatePDF = async () => {
-    const doc = createSafeCloudPdf()
-
-    setSafeCloudPdfTitle(doc)
-    doc.text("PROCEDIMIENTO - MEDIDAS DE PREVENCIÓN", 105, 18, { align: "center" })
-
-    setSafeCloudPdfBody(doc)
-    let y = 30
-
-    const line = (label: string, value: string) => {
-      doc.text(`${label}: ${value || "—"}`, 15, y)
-      y += 7
-    }
-
-    line("Fecha", formData.date)
-    line("Empresa", formData.company)
-    line("Departamento", formData.department)
-    line("Área de trabajo", formData.workArea)
-    y += 4
-
-    setSafeCloudPdfSection(doc)
-    doc.text("Objetivo:", 15, y); y += 6
-    setSafeCloudPdfBody(doc)
-    const obj = doc.splitTextToSize(formData.objective, 180)
-    doc.text(obj, 15, y); y += obj.length * 6 + 4
-
-    setSafeCloudPdfSection(doc)
-    doc.text("Actividades / Pasos:", 15, y); y += 6
-    setSafeCloudPdfBody(doc)
-    const act = doc.splitTextToSize(formData.activities, 180)
-    doc.text(act, 15, y); y += act.length * 6 + 4
-
-    setSafeCloudPdfSection(doc)
-    doc.text("Recursos / Evidencias esperadas:", 15, y); y += 6
-    setSafeCloudPdfBody(doc)
-    const res = doc.splitTextToSize(formData.resources || "—", 180)
-    doc.text(res, 15, y); y += res.length * 6 + 10
-
-    // responsable
-    setSafeCloudPdfSection(doc)
-    doc.text("Responsable:", 15, y); y += 7
-    setSafeCloudPdfBody(doc)
-    doc.text(`${formData.responsibleName} ${formData.responsibleRole ? `- ${formData.responsibleRole}` : ""}`, 15, y)
-    y += 12
-
-    // firma
-    setSafeCloudPdfSection(doc)
-    doc.text("Firma:", 15, y)
-    y += 5
-
+    const report = managementDocument("Procedimiento - Medidas de prevención", formData.documentName)
+    report.table("Datos del procedimiento", ["Campo", "Información"], [
+      ["Fecha", formData.date], ["Empresa", formData.company], ["Departamento", formData.department], ["Área de trabajo", formData.workArea],
+    ], [1, 2])
+    report.heading("Objetivo"); report.paragraph(formData.objective)
+    report.heading("Actividades / pasos"); report.paragraph(formData.activities)
+    report.heading("Recursos / evidencias esperadas"); report.paragraph(formData.resources || "Sin registrar")
+    report.heading("Responsable y firma")
     try {
-      // jsPDF espera base64 sin header o con header dependiendo. Esto suele funcionar con DataURL.
-      doc.addImage(signatureDataUrl, "PNG", 15, y, 60, 25)
+      report.signatureImage(signatureDataUrl, signatureDataUrl.startsWith("data:image/jpeg") ? "JPEG" : "PNG", formData.responsibleName, formData.responsibleRole || "Responsable")
     } catch {
-      // si la firma no es PNG, no reventamos el doc
-      doc.text("(No fue posible incrustar la firma)", 15, y + 10)
+      report.paragraph("No fue posible incorporar la imagen de la firma.", "note")
+      report.signatures([{ label: formData.responsibleRole || "Responsable", detail: formData.responsibleName }])
     }
-
-    return doc
+    return report.doc
   }
+
 
   const handleSubmit = async (e: React.FormEvent) => {
   e.preventDefault()

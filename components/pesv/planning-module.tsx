@@ -10,7 +10,6 @@ import { deletePesv, downloadPesv, pesvBlob, pesvPath, pesvRequest, savePesv, up
 import Link from "next/link"
 import { Download, Edit, Eye, FileCheck2, MoreHorizontal, Plus, Search, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
-import autoTable from "jspdf-autotable"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,7 +34,7 @@ import { PesvEmptyState, PesvModuleHeader } from "@/components/pesv/module-exper
 import { pesvModuleCatalog } from "@/lib/pesv/module-catalog"
 import { PesvSelect } from "@/components/pesv/pesv-select"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE, setSafeCloudPdfCaption, setSafeCloudPdfSection, setSafeCloudPdfTitle } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 export { PesvSelect } from "@/components/pesv/pesv-select"
 
@@ -428,33 +427,29 @@ export default function PesvPlanningModule({ module }: { module: PesvModule }) {
       return
     }
     const exported = record ? [record] : visible
-    const doc = createSafeCloudPdf({ orientation: "landscape" })
-    setSafeCloudPdfTitle(doc); doc.text(config.title, 14, 18)
-    setSafeCloudPdfCaption(doc); doc.text(`Vigencia: ${year || "Todas"} · Fecha de generación: ${dateToday()}`, 14, 26)
+    const report = managementDocument(config.title, `Vigencia: ${year || "Todas"} · Fecha de generación: ${dateToday()}`, { landscape: !record })
     if (!record) {
-      autoTable(doc, { startY: 32, head: [[...kind.columns.map(key => kind.fields.find(f => f.key === key)?.label ?? key), "Estado / avance"]], body: exported.map(i => [...kind.columns.map(key => displayValue(kind.fields.find(f => f.key === key)!, i, catalogs)), `${itemStatus(i)}${kind.tracking ? ` · ${completion(i)}%` : ""}`]), headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor }, styles: { fontSize: 8 } })
-      if (module === "work-plan" || kind.id === "training-activity") {
-        for (const item of exported) {
-          doc.addPage(); setSafeCloudPdfSection(doc)
-          doc.text(doc.splitTextToSize(text(item.values.name), 260), 14, 18)
-          autoTable(doc, { startY: 35, head: [["Campo", "Información de la actividad"]], body: visibleFields(kind, item.values).map(f => [f.label, displayValue(f, item, catalogs)]), columnStyles: { 0: { cellWidth: 75 } }, headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor }, styles: { fontSize: 9 } })
-        }
+      report.table("Registros del plan", [...kind.columns.map(key => kind.fields.find(f => f.key === key)?.label ?? key), "Estado / avance"],
+        exported.map(i => [...kind.columns.map(key => displayValue(kind.fields.find(f => f.key === key)!, i, catalogs)), `${itemStatus(i)}${kind.tracking ? ` · ${completion(i)}%` : ""}`]))
+      if (module === "work-plan" || kind.id === "training-activity") for (const item of exported) {
+        report.newPage(); report.heading(text(item.values.name))
+        report.table("Información de la actividad", ["Campo", "Información"], visibleFields(kind, item.values).map(f => [f.label, displayValue(f, item, catalogs)]), [1, 3])
       }
     } else {
       const recordKind = config.kinds.find(k => k.id === record.kind)!
-      autoTable(doc, { startY: 32, head: [["Campo", "Información"]], body: visibleFields(recordKind, record.values).map(f => [f.label, displayValue(f, record, catalogs)]), columnStyles: { 0: { cellWidth: 75 } }, headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor }, styles: { fontSize: 9 } })
-      if (record.activities.length) autoTable(doc, { head: [["Actividad", "Responsable", "Inicio", "Fin", "Presupuesto"]], body: record.activities.map(a => [a.name, a.responsible, a.startDate, a.endDate, money(a.budget)]), styles: { fontSize: 8 } })
-      if (record.entries.length) autoTable(doc, { head: [["Fecha", "Registro", "Resultado", "Observaciones"]], body: record.entries.map(e => [e.date, entryTitle(e.kind), e.kind === "FOLLOW_UP" ? record.kind === "objective" ? `Medición: ${e.measuredValue}` : `${e.progress}%` : e.conclusion || `${e.medium} · ${e.audience}`, e.observations]), styles: { fontSize: 8 } })
-      if (record.values.inventorySnapshot) autoTable(doc, { head: [["Indicadores del inventario al registrar la revisión"]], body: [[text(record.values.inventorySnapshot)]], styles: { fontSize: 9 } })
-      if (record.kind === "archive-record") autoTable(doc, { head: [["Conservación mínima"]], body: [[`${archiveYears(record.values)} año(s), al menos hasta ${retentionUntil([text(record.values.recordDate), ...record.evidence.map(e => e.uploadedAt.slice(0, 10))].sort().at(-1)!, archiveYears(record.values))}`]], styles: { fontSize: 9 } })
+      report.table("Información del registro", ["Campo", "Información"], visibleFields(recordKind, record.values).map(f => [f.label, displayValue(f, record, catalogs)]), [1, 3])
+      report.table("Actividades", ["Actividad", "Responsable", "Inicio", "Fin", "Presupuesto"], record.activities.map(a => [a.name, a.responsible, a.startDate, a.endDate, money(a.budget)]))
+      report.table("Seguimiento", ["Fecha", "Registro", "Resultado", "Observaciones"], record.entries.map(e => [e.date, entryTitle(e.kind), e.kind === "FOLLOW_UP" ? record.kind === "objective" ? `Medición: ${e.measuredValue}` : `${e.progress}%` : e.conclusion || `${e.medium} · ${e.audience}`, e.observations]))
+      if (record.values.inventorySnapshot) report.table("Inventario al registrar la revisión", ["Indicadores"], [[text(record.values.inventorySnapshot)]])
+      if (record.kind === "archive-record") report.table("Conservación mínima", ["Plazo"], [[`${archiveYears(record.values)} año(s), al menos hasta ${retentionUntil([text(record.values.recordDate), ...record.evidence.map(e => e.uploadedAt.slice(0, 10))].sort().at(-1)!, archiveYears(record.values))}`]])
       if (record.kind === "vehicle-profile") {
         const related = items.filter(i => i.values.vehicleProfileId === record.id)
-        if (related.length) autoTable(doc, { head: [["Registro", "Fecha", "Estado", "Repuestos / equipos", "Responsable"]], body: related.map(i => [text(i.values.name), text(i.values.inspectionDate) || `${text(i.values.startDate)} — ${text(i.values.endDate)}`, itemStatus(i), `${text(i.values.parts)} ${text(i.values.equipment)}`, catalogs.people.find(p => p.value === (i.values.responsibleId || i.values.inspectorId))?.label || "Sin registrar"]), styles: { fontSize: 8 }, headStyles: { fillColor: SAFE_CLOUD_PDF_STYLE.tableHeaderColor } })
+        report.table("Historial del vehículo", ["Registro", "Fecha", "Estado", "Repuestos / equipos", "Responsable"], related.map(i => [text(i.values.name), text(i.values.inspectionDate) || `${text(i.values.startDate)} - ${text(i.values.endDate)}`, itemStatus(i), `${text(i.values.parts)} ${text(i.values.equipment)}`, catalogs.people.find(p => p.value === (i.values.responsibleId || i.values.inspectorId))?.label || "Sin registrar"]))
       }
-      if (record.evidence.length) autoTable(doc, { head: [["Evidencia", "Fecha de carga"]], body: record.evidence.map(e => [e.name, e.uploadedAt.slice(0, 10)]), styles: { fontSize: 8 } })
+      report.table("Evidencias", ["Evidencia", "Fecha de carga"], record.evidence.map(e => [e.name, e.uploadedAt.slice(0, 10)]), [3, 1])
     }
-    doc.addPage(); setSafeCloudPdfSection(doc); doc.text("Revisión y aprobación", 14, 22)
-    setSafeCloudPdfCaption(doc); doc.text("Nombre: ________________________________________", 14, 42); doc.text("Cargo: __________________________________________", 14, 60); doc.text("Firma: __________________________________________", 14, 78); doc.text("Fecha: __________________________________________", 14, 96)
+    report.signatures()
+    const doc = report.doc
     void saveCorporatePdf(doc, { documentName: record ? text(record.values.name) : config.title }, `pesv-${module}-${record ? text(record.values.year) : year || "todos"}.pdf`)
   }
   const formFields = visibleFields(kind, values)

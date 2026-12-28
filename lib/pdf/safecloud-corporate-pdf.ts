@@ -2,10 +2,10 @@
 
 import type jsPDF from "jspdf"
 import { PDFDocument, StandardFonts, rgb, type PDFEmbeddedPage, type PDFImage, type PDFFont, type PDFPage } from "pdf-lib"
-import { decodeJwt } from "@/lib/jwt"
-import { getCompanyById, getCurrentCompany, listCompanies } from "@/services/companyService"
-import { getUserById } from "@/services/userService"
+import { toast } from "sonner"
+import { getCompanyById } from "@/services/companyService"
 import { useAuthStore } from "@/store/auth.store"
+import { documentBodyGeometry, PDF_BODY_LAYOUT_ID, PDF_DOCUMENT_STANDARD } from "./document-standard"
 
 export type CorporatePdfMetadata = {
   documentName: string
@@ -26,176 +26,52 @@ const DEFAULT_IDENTITY: CompanyIdentity = {
 
 const LETTER_PORTRAIT: [number, number] = [612, 792]
 const LETTER_LANDSCAPE: [number, number] = [792, 612]
-const DOCUMENT_MARGIN = 72
-const SOURCE_CROP = 22
+const DOCUMENT_MARGIN = PDF_DOCUMENT_STANDARD.marginPt
+const SOURCE_CROP = PDF_DOCUMENT_STANDARD.sourceInsetPt
 
 let logoBytesPromise: Promise<ArrayBuffer> | null = null
-let companyIdentityCache: { sessionKey: string; promise: Promise<CompanyIdentity> } | null = null
+let companyIdentityCache: { sessionKey: string; expiresAt: number; promise: Promise<CompanyIdentity> } | null = null
 
-const COMPANY_CLAIMS = new Set([
-  "company",
-  "companyid",
-  "company_id",
-  "companyuuid",
-  "company_uuid",
-  "organizationid",
-  "organization_id",
-  "tenantid",
-  "tenant_id",
-])
-const USER_CLAIMS = new Set(["sub", "userid", "user_id", "id", "_id"])
-const NESTED_TOKEN_CONTAINERS = new Set(["user", "account", "context", "session", "data", "claims", "auth"])
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
-function validCompanyId(value: string) {
-  return UUID_PATTERN.test(value) ? value : ""
+function pdfSessionKey() {
+  const { accessToken, company } = useAuthStore.getState()
+  return JSON.stringify([company?.id ?? null, accessToken])
 }
 
-function identifierFromValue(value: unknown): string {
-  if (typeof value === "string" && value.trim()) return value.trim()
-  if (typeof value === "number" && Number.isFinite(value)) return String(value)
-  if (!value || typeof value !== "object" || Array.isArray(value)) return ""
-
-  const object = value as Record<string, unknown>
-  for (const key of ["id", "_id", "uuid", "value", "companyId", "company_id", "tenantId", "tenant_id"]) {
-    const identifier = identifierFromValue(object[key])
-    if (identifier) return identifier
-  }
-  return ""
-}
-
-function claimValue(payload: Record<string, unknown> | null, claims: Set<string>, depth = 0): string {
-  if (!payload || depth > 3) return ""
-
-  for (const [key, value] of Object.entries(payload)) {
-    if (claims.has(key.toLowerCase())) {
-      const identifier = identifierFromValue(value)
-      if (identifier) return identifier
-    }
-  }
-
-  for (const [key, value] of Object.entries(payload)) {
-    if (!NESTED_TOKEN_CONTAINERS.has(key.toLowerCase()) || !value || typeof value !== "object" || Array.isArray(value)) continue
-    const identifier = claimValue(value as Record<string, unknown>, claims, depth + 1)
-    if (identifier) return identifier
-  }
-
-  return ""
-}
-
-function normalizeCompanyKey(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, "")
-}
-
-function companyText(company: unknown, keys: string[], depth = 0): string {
-  if (!company || typeof company !== "object") return ""
-  const values = company as Record<string, unknown>
-  const normalizedKeys = new Set(keys.map(normalizeCompanyKey))
-
-  for (const [key, value] of Object.entries(values)) {
-    if (!normalizedKeys.has(normalizeCompanyKey(key))) continue
-    if (typeof value === "string" && value.trim()) return value.trim()
-    if (typeof value === "number" && Number.isFinite(value)) return String(value)
-  }
-
-  if (depth >= 3) return ""
-  for (const value of Object.values(values)) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) continue
-    const nestedValue = companyText(value, keys, depth + 1)
-    if (nestedValue) return nestedValue
-  }
-  return ""
-}
-
-function identityFromCompany(company: unknown): CompanyIdentity | null {
-  const name = companyText(company, ["name", "companyName", "businessName", "legalName", "razonSocial", "razon_social"])
-  const nit = companyText(company, [
-    "nit",
-    "taxId",
-    "taxIdentification",
-    "taxIdentificationNumber",
-    "documentNumber",
-    "identificationNumber",
-    "numeroDocumento",
-    "numeroIdentificacion",
-    "companyNit",
-  ])
-  if (!name && !nit) return null
-  return { name, nit }
+function assertPdfSession(sessionKey: string) {
+  if (pdfSessionKey() !== sessionKey) throw new Error("La sesión o empresa cambió. Genera nuevamente el documento.")
 }
 
 async function resolveCompanyIdentity(metadata: CorporatePdfMetadata): Promise<CompanyIdentity> {
-  if (metadata.companyName?.trim() && metadata.nit?.trim()) {
+  // Draft designations retain the pending-identity warning shown in their body.
+  if (metadata.version === "BORRADOR" && metadata.companyName?.trim() && metadata.nit?.trim()) {
     return { name: metadata.companyName.trim(), nit: metadata.nit.trim() }
   }
 
-  const { accessToken, refreshToken, company: sessionCompany, setCompany } = useAuthStore.getState()
-  const sessionKey = `${accessToken ?? ""}:${refreshToken ?? ""}:${sessionCompany?.id ?? ""}:${sessionCompany?.nit ?? ""}`
-  if (companyIdentityCache?.sessionKey === sessionKey) return companyIdentityCache.promise
+  const { company: sessionCompany, setCompany } = useAuthStore.getState()
+  const sessionKey = pdfSessionKey()
+  if (!sessionCompany?.id) throw new Error("Selecciona una empresa antes de generar el documento.")
+  if (companyIdentityCache?.sessionKey === sessionKey && companyIdentityCache.expiresAt > Date.now()) return companyIdentityCache.promise
 
   const promise = (async () => {
-    const accessPayload = accessToken ? decodeJwt(accessToken) : null
-    const refreshPayload = refreshToken ? decodeJwt(refreshToken) : null
-    const resolved: Partial<CompanyIdentity> = {}
-    const mergeIdentity = (identity: CompanyIdentity | null) => {
-      if (identity?.name) resolved.name = identity.name
-      if (identity?.nit) resolved.nit = identity.nit
-    }
-
-    mergeIdentity(identityFromCompany(sessionCompany))
-    if (sessionCompany?.id && (!resolved.name || !resolved.nit)) {
-      try {
-        const company = await getCompanyById(sessionCompany.id)
-        mergeIdentity(identityFromCompany(company))
-        setCompany({ id: company.id, name: company.name, nit: company.nit })
-      } catch (error) {
-        console.warn("No se pudo completar la empresa guardada para el PDF:", error)
-      }
-    }
-    if (resolved.name && resolved.nit) return resolved as CompanyIdentity
-
+    let resolved = { name: sessionCompany.name?.trim() || "", nit: sessionCompany.nit?.trim() || "" }
     try {
-      mergeIdentity(identityFromCompany(await getCurrentCompany()))
-      if (resolved.name && resolved.nit) return resolved as CompanyIdentity
+      const company = await getCompanyById(sessionCompany.id)
+      assertPdfSession(sessionKey)
+      if (company.id !== sessionCompany.id) throw new Error("La empresa recibida no corresponde a la sesión.")
+      resolved = { name: company.name?.trim() || resolved.name, nit: company.nit?.trim() || "" }
+      setCompany({ id: company.id, name: resolved.name, nit: company.nit })
     } catch (error) {
-      console.warn("No se pudo cargar la empresa actual para el PDF:", error)
+      assertPdfSession(sessionKey)
+      console.warn("No se pudo consultar la identidad de la empresa para el PDF:", error)
     }
-
-    try {
-      let companyId = validCompanyId(claimValue(accessPayload, COMPANY_CLAIMS)) || validCompanyId(claimValue(refreshPayload, COMPANY_CLAIMS))
-      if (!companyId) {
-        const userId = claimValue(accessPayload, USER_CLAIMS) || claimValue(refreshPayload, USER_CLAIMS)
-        if (userId) companyId = validCompanyId((await getUserById(userId)).companyId)
-      }
-      if (companyId) {
-        mergeIdentity(identityFromCompany(await getCompanyById(companyId)))
-        if (resolved.name && resolved.nit) return resolved as CompanyIdentity
-      }
-    } catch (error) {
-      console.warn("No se pudo cargar la empresa por identificador para el PDF:", error)
-    }
-
-    try {
-      const companies = await listCompanies()
-      if (companies.length === 1) mergeIdentity(identityFromCompany(companies[0]))
-    } catch (error) {
-      console.warn("No se pudo cargar la empresa disponible para el PDF:", error)
-    }
-
-    mergeIdentity(identityFromCompany(accessPayload))
-    mergeIdentity(identityFromCompany(refreshPayload))
-    return {
-      name: resolved.name || metadata.companyName?.trim() || DEFAULT_IDENTITY.name,
-      nit: resolved.nit || metadata.nit?.trim() || DEFAULT_IDENTITY.nit,
-    }
+    return { name: resolved.name || DEFAULT_IDENTITY.name, nit: resolved.nit || DEFAULT_IDENTITY.nit }
   })()
 
-  companyIdentityCache = { sessionKey, promise }
+  companyIdentityCache = { sessionKey, expiresAt: Date.now() + 60_000, promise }
+  const clearCache = () => { if (companyIdentityCache?.promise === promise) companyIdentityCache = null }
   void promise.then(identity => {
-    if (identity.name === DEFAULT_IDENTITY.name && identity.nit === DEFAULT_IDENTITY.nit && companyIdentityCache?.sessionKey === sessionKey) {
-      companyIdentityCache = null
-    }
-  })
+    if (identity.name === DEFAULT_IDENTITY.name || identity.nit === DEFAULT_IDENTITY.nit) clearCache()
+  }, clearCache)
   return promise
 }
 
@@ -215,61 +91,74 @@ function formatDate(date?: string) {
   return new Intl.DateTimeFormat("es-CO", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Bogota" }).format(safeDate)
 }
 
+function textWidth(text: string, font: PDFFont, size: number) {
+  // Standard PDF text uses character advances without pair-kerning adjustments.
+  return Array.from(text).reduce((width, character) => width + font.widthOfTextAtSize(character, size), 0)
+}
+
 function fitText(text: string, font: PDFFont, maxWidth: number, preferredSize: number, minimumSize = 6.5) {
   let size = preferredSize
-  while (size > minimumSize && font.widthOfTextAtSize(text, size) > maxWidth) size -= 0.25
+  while (size > minimumSize && textWidth(text, font, size) > maxWidth) size -= 0.25
   return size
 }
 
-function wrapText(value: string, font: PDFFont, size: number, maxWidth: number, maxLines = 2) {
-  const words = value.trim().split(/\s+/).filter(Boolean)
+type CellText = { lines: string[]; size: number; lineHeight: number }
+
+function wrapText(value: string, font: PDFFont, size: number, maxWidth: number) {
   const lines: string[] = []
   let current = ""
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word
-    if (font.widthOfTextAtSize(candidate, size) <= maxWidth || !current) {
-      current = candidate
+  for (const word of value.trim().split(/\s+/).filter(Boolean)) {
+    if (textWidth(current ? `${current} ${word}` : word, font, size) <= maxWidth) {
+      current = current ? `${current} ${word}` : word
       continue
     }
-    lines.push(current)
-    current = word
-    if (lines.length === maxLines - 1) break
+    if (current) { lines.push(current); current = "" }
+    for (const character of word) {
+      if (current && textWidth(current + character, font, size) > maxWidth) { lines.push(current); current = "" }
+      current += character
+    }
   }
-  const consumed = lines.join(" ").split(/\s+/).filter(Boolean).length
-  const remaining = words.slice(consumed).join(" ")
-  if (remaining) lines.push(remaining)
-  else if (current && lines.length < maxLines) lines.push(current)
-  return lines.slice(0, maxLines)
+  if (current) lines.push(current)
+  return lines.length ? lines : ["-"]
 }
 
-function drawCenteredText(page: PDFPage, value: string, font: PDFFont, size: number, box: PageBox, color = rgb(0.08, 0.2, 0.36), maxLines = 1) {
-  let safeSize = size
-  let lines = wrapText(value || "-", font, safeSize, box.width - 10, maxLines)
-  while (safeSize > 6.5 && lines.some(line => font.widthOfTextAtSize(line, safeSize) > box.width - 10)) {
-    safeSize -= 0.25
-    lines = wrapText(value || "-", font, safeSize, box.width - 10, maxLines)
+function fitCellText(value: string, font: PDFFont, preferredSize: number, width: number, preferredLines: number): CellText {
+  let size = preferredSize
+  let lines = wrapText(value || "-", font, size, width)
+  while (size > 6.5 && lines.length > preferredLines) {
+    size = Math.max(6.5, size - 0.25)
+    lines = wrapText(value || "-", font, size, width)
   }
-  const lineHeight = safeSize * 1.18
-  const firstBaseline = box.y + (box.height + (lines.length - 1) * lineHeight) / 2 - safeSize * 0.35
-  lines.forEach((line, index) => {
-    const width = font.widthOfTextAtSize(line, safeSize)
-    page.drawText(line, { x: box.x + Math.max(5, (box.width - width) / 2), y: firstBaseline - index * lineHeight, size: safeSize, font, color })
+  return { lines, size, lineHeight: size * 1.18 }
+}
+
+function drawCellText(page: PDFPage, cell: CellText, font: PDFFont, box: PageBox, color: ReturnType<typeof rgb>) {
+  if (cell.lines.length * cell.lineHeight > box.height) throw new Error("El texto del encabezado no cabe. Revisa el nombre, título o código del documento.")
+  const baseline = box.y + (box.height + (cell.lines.length - 1) * cell.lineHeight) / 2 - cell.size * 0.35
+  cell.lines.forEach((line, index) => {
+    const lineWidth = textWidth(line, font, cell.size)
+    page.drawText(line, { x: box.x + (box.width - lineWidth) / 2, y: baseline - index * cell.lineHeight, size: cell.size, font, color })
   })
 }
 
-function documentLayout(width: number, height: number, isPortrait: boolean) {
+function drawCenteredText(page: PDFPage, value: string, font: PDFFont, size: number, box: PageBox, color = rgb(0.08, 0.2, 0.36), preferredLines = 1) {
+  const cell = fitCellText(value, font, size, box.width - 10, preferredLines)
+  drawCellText(page, cell, font, box, color)
+}
+
+function documentLayout(width: number, height: number, isPortrait: boolean, headerHeight: number) {
   const headerTop = isPortrait ? height - 50 : height - 62
-  const headerBottom = isPortrait ? height - 104 : height - 118
-  const contentTop = Math.min(headerBottom - 14, height - 142)
+  const headerBottom = headerTop - headerHeight
+  const contentTop = Math.min(headerBottom - 14, height - PDF_DOCUMENT_STANDARD.headerReservePt)
   return {
     headerTop,
     headerBottom,
     footerLineY: 35,
     body: {
       x: DOCUMENT_MARGIN,
-      y: 50,
+      y: DOCUMENT_MARGIN,
       width: width - DOCUMENT_MARGIN * 2,
-      height: contentTop - 50,
+      height: contentTop - DOCUMENT_MARGIN,
     } satisfies PageBox,
   }
 }
@@ -301,9 +190,28 @@ function drawHeaderAndFooter({
   const blue = rgb(0.23, 0.48, 0.76)
   const gray = rgb(0.38, 0.43, 0.5)
   const border = rgb(0.08, 0.08, 0.08)
-  const layout = documentLayout(width, height, isPortrait)
-  const tableX = isPortrait ? 56 : DOCUMENT_MARGIN
+  const tableX = DOCUMENT_MARGIN
   const tableWidth = width - tableX * 2
+  const companyWidth = tableWidth * 0.33
+  const documentWidth = tableWidth * 0.34
+  const controlX = tableX + companyWidth + documentWidth
+  const controlWidth = tableWidth - companyWidth - documentWidth
+  const labelWidth = controlWidth * 0.5
+  const companyName = fitCellText(identity.name, bold, 8.5, companyWidth - 10, 3)
+  const companyNit = fitCellText(identity.nit === DEFAULT_IDENTITY.nit ? identity.nit : `NIT: ${identity.nit}`, regular, 7.5, companyWidth - 10, 2)
+  const documentTitle = fitCellText(metadata.documentName, bold, 8.5, documentWidth - 10, 4)
+  const controlRows = [
+    ["Código:", metadata.code?.trim() || "-"],
+    [metadata.date ? "Fecha:" : "Generado:", formatDate(metadata.date)],
+    ["Versión:", metadata.version?.trim() || "-"],
+    ["Página:", `${pageNumber} de ${pageCount}`],
+  ].map(([label, value]) => ({ label: fitCellText(label, bold, 7.1, labelWidth - 10, 1), value: fitCellText(value, regular, 7.1, controlWidth - labelWidth - 10, 2) }))
+  const rowHeights = controlRows.map(row => Math.max(row.label.lines.length * row.label.lineHeight, row.value.lines.length * row.value.lineHeight) + 6)
+  const controlsHeight = rowHeights.reduce((sum, value) => sum + value, 0)
+  const nitHeight = companyNit.lines.length * companyNit.lineHeight
+  const headerHeight = Math.max(controlsHeight, companyName.lines.length * companyName.lineHeight + nitHeight + 14, documentTitle.lines.length * documentTitle.lineHeight + 12)
+  const layout = documentLayout(width, height, isPortrait, headerHeight)
+  if (layout.body.height < 144) throw new Error("El encabezado es demasiado extenso. Revisa los datos del documento antes de descargarlo.")
 
   page.drawRectangle({ x: 0, y: height - 132, width, height: 132, color: rgb(1, 1, 1) })
   page.drawRectangle({ x: 0, y: 0, width, height: 48, color: rgb(1, 1, 1) })
@@ -315,50 +223,38 @@ function drawHeaderAndFooter({
   }
   const systemTitle = "SISTEMA DE GESTIÓN INTEGRAL"
   const systemSize = fitText(systemTitle, bold, width * 0.36, 11)
-  page.drawText(systemTitle, { x: width - tableX - bold.widthOfTextAtSize(systemTitle, systemSize), y: height - 34, size: systemSize, font: bold, color: navy })
+  page.drawText(systemTitle, { x: width - tableX - textWidth(systemTitle, bold, systemSize), y: height - 34, size: systemSize, font: bold, color: navy })
   page.drawLine({ start: { x: tableX, y: height - 55 }, end: { x: width - tableX, y: height - 55 }, thickness: 1.4, color: blue })
 
   const tableTop = layout.headerTop
   const tableBottom = layout.headerBottom
-  const companyWidth = tableWidth * 0.33
-  const documentWidth = tableWidth * 0.34
-  const controlX = tableX + companyWidth + documentWidth
-  const controlWidth = tableWidth - companyWidth - documentWidth
-  const labelWidth = controlWidth * 0.5
-  const rowHeight = (tableTop - tableBottom) / 4
 
   page.drawRectangle({ x: tableX, y: tableBottom, width: tableWidth, height: tableTop - tableBottom, color: rgb(1, 1, 1), borderColor: border, borderWidth: 0.8 })
   page.drawLine({ start: { x: tableX + companyWidth, y: tableBottom }, end: { x: tableX + companyWidth, y: tableTop }, thickness: 0.8, color: border })
   page.drawLine({ start: { x: controlX, y: tableBottom }, end: { x: controlX, y: tableTop }, thickness: 0.8, color: border })
   page.drawLine({ start: { x: controlX + labelWidth, y: tableBottom }, end: { x: controlX + labelWidth, y: tableTop }, thickness: 0.8, color: border })
-  for (let row = 1; row < 4; row += 1) page.drawLine({ start: { x: controlX, y: tableTop - row * rowHeight }, end: { x: tableX + tableWidth, y: tableTop - row * rowHeight }, thickness: 0.8, color: border })
-
-  const companyName = metadata.companyName?.trim() || identity.name
-  const companyNit = metadata.nit?.trim() || identity.nit
-  drawCenteredText(page, companyName, bold, 8.5, { x: tableX, y: tableBottom + 22, width: companyWidth, height: tableTop - tableBottom - 22 }, navy, 2)
-  drawCenteredText(page, companyNit, regular, 7.5, { x: tableX, y: tableBottom + 3, width: companyWidth, height: 18 }, gray)
-  drawCenteredText(page, metadata.documentName, bold, 8.5, { x: tableX + companyWidth, y: tableBottom, width: documentWidth, height: tableTop - tableBottom }, navy, 2)
-
-  const controlRows = [
-    ["Código:", metadata.code?.trim() || "-"],
-    [metadata.date ? "Fecha:" : "Generado:", formatDate(metadata.date)],
-    ["Versión:", metadata.version?.trim() || "-"],
-    ["Página:", `${pageNumber} de ${pageCount}`],
-  ]
-  controlRows.forEach(([label, value], index) => {
-    const rowY = tableTop - (index + 1) * rowHeight
-    page.drawText(label, { x: controlX + 5, y: rowY + 4, size: 7.1, font: bold, color: navy })
-    drawCenteredText(page, value, regular, 7.1, { x: controlX + labelWidth, y: rowY, width: controlWidth - labelWidth, height: rowHeight }, navy)
+  drawCellText(page, companyName, bold, { x: tableX, y: tableBottom + nitHeight + 8, width: companyWidth, height: headerHeight - nitHeight - 10 }, navy)
+  drawCellText(page, companyNit, regular, { x: tableX, y: tableBottom + 2, width: companyWidth, height: nitHeight + 4 }, gray)
+  drawCellText(page, documentTitle, bold, { x: tableX + companyWidth, y: tableBottom + 4, width: documentWidth, height: headerHeight - 8 }, navy)
+  let rowTop = tableTop
+  controlRows.forEach((row, index) => {
+    const rowHeight = rowHeights[index] + (headerHeight - controlsHeight) / controlRows.length
+    const rowY = rowTop - rowHeight
+    if (index) page.drawLine({ start: { x: controlX, y: rowTop }, end: { x: tableX + tableWidth, y: rowTop }, thickness: 0.8, color: border })
+    drawCellText(page, row.label, bold, { x: controlX, y: rowY, width: labelWidth, height: rowHeight }, navy)
+    drawCellText(page, row.value, regular, { x: controlX + labelWidth, y: rowY, width: controlWidth - labelWidth, height: rowHeight }, navy)
+    rowTop = rowY
   })
 
   page.drawLine({ start: { x: tableX, y: layout.footerLineY }, end: { x: width - tableX, y: layout.footerLineY }, thickness: 1.2, color: cyan })
   drawCenteredText(page, "Plataforma SafeCloud  |  Desarrollado por CML Solutions", regular, 7.2, { x: tableX, y: 17, width: tableWidth, height: 15 }, gray)
   drawCenteredText(page, "cmlsolutions.co · WhatsApp +57 321 890 0642", regular, 7.2, { x: tableX, y: 5, width: tableWidth, height: 14 }, cyan)
+  return layout
 }
 
 function sourceCropBox(width: number, height: number) {
   const cropX = Math.min(SOURCE_CROP, width * 0.06)
-  const cropY = Math.min(SOURCE_CROP, height * 0.04)
+  const cropY = Math.min(SOURCE_CROP, height / 4)
   return { left: cropX, bottom: cropY, right: width - cropX, top: height - cropY }
 }
 
@@ -375,6 +271,7 @@ function placeContent(page: PDFPage, embedded: PDFEmbeddedPage, body: PageBox) {
 }
 
 export async function applySafeCloudCorporateTemplate(source: Blob | ArrayBuffer, metadata: CorporatePdfMetadata) {
+  const sessionKey = pdfSessionKey()
   const sourceBytes = source instanceof Blob ? await source.arrayBuffer() : source
   const [sourcePdf, identity] = await Promise.all([PDFDocument.load(sourceBytes), resolveCompanyIdentity(metadata)])
   const outputPdf = await PDFDocument.create()
@@ -397,9 +294,12 @@ export async function applySafeCloudCorporateTemplate(source: Blob | ArrayBuffer
     const isPortrait = sourceSize.height >= sourceSize.width
     const [width, height] = isPortrait ? LETTER_PORTRAIT : LETTER_LANDSCAPE
     const page = outputPdf.addPage([width, height])
-    const embedded = await outputPdf.embedPage(sourcePage, sourceCropBox(sourceSize.width, sourceSize.height))
-    placeContent(page, embedded, documentLayout(width, height, isPortrait).body)
-    drawHeaderAndFooter({ page, logo, regular, bold, identity, metadata, pageNumber: index + 1, pageCount: sourcePages.length, isPortrait })
+    const geometry = documentBodyGeometry(!isPortrait)
+    const bodyOnly = sourcePdf.getKeywords()?.split(/[,;\s]+/).includes(PDF_BODY_LAYOUT_ID)
+      && Math.abs(sourceSize.width - geometry.sourceWidth) < 0.1 && Math.abs(sourceSize.height - geometry.sourceHeight) < 0.1
+    const layout = drawHeaderAndFooter({ page, logo, regular, bold, identity, metadata, pageNumber: index + 1, pageCount: sourcePages.length, isPortrait })
+    const embedded = await outputPdf.embedPage(sourcePage, bodyOnly ? sourceCropBox(sourceSize.width, sourceSize.height) : undefined)
+    placeContent(page, embedded, layout.body)
   }
 
   outputPdf.setTitle(metadata.documentName)
@@ -410,6 +310,7 @@ export async function applySafeCloudCorporateTemplate(source: Blob | ArrayBuffer
   outputPdf.setCreationDate(new Date())
   outputPdf.setModificationDate(new Date())
   const bytes = await outputPdf.save()
+  assertPdfSession(sessionKey)
   const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
   return new Blob([arrayBuffer], { type: "application/pdf" })
 }
@@ -426,14 +327,19 @@ export function triggerPdfDownload(blob: Blob, filename: string) {
 }
 
 export async function downloadCorporatePdfBlob(blob: Blob, metadata: CorporatePdfMetadata, filename: string) {
+  const sessionKey = pdfSessionKey()
   try {
-    triggerPdfDownload(await applySafeCloudCorporateTemplate(blob, metadata), filename)
+    const prepared = await applySafeCloudCorporateTemplate(blob, metadata)
+    assertPdfSession(sessionKey)
+    triggerPdfDownload(prepared, filename)
+    return true
   } catch (error) {
     console.error("No se pudo aplicar la plantilla corporativa al PDF:", error)
-    triggerPdfDownload(blob, filename)
+    toast.error(error instanceof Error ? error.message : "No se pudo preparar el documento PDF. Intenta nuevamente.")
+    return false
   }
 }
 
 export async function saveCorporatePdf(doc: jsPDF, metadata: CorporatePdfMetadata, filename: string) {
-  await downloadCorporatePdfBlob(doc.output("blob"), metadata, filename)
+  return downloadCorporatePdfBlob(doc.output("blob"), metadata, filename)
 }

@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { DocumentPreviewAssignment } from "@/components/document/DocumentPreviewAssignment"
 import { ASSIGNMENT_RESPONSIBILITIES } from "@/lib/assignmentResponsibilities"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE, setSafeCloudPdfBody, setSafeCloudPdfSection, setSafeCloudPdfTitle } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 interface DocumentField {
   id: string
@@ -162,73 +162,19 @@ export default function DocumentFormAssignment({
   }
 
   const generatePDF = () => {
-    const doc = createSafeCloudPdf()
-    const margin = SAFE_CLOUD_PDF_STYLE.marginX
-    const pageWidth = doc.internal.pageSize.width - margin * 2
-    const secondSignatureX = doc.internal.pageSize.width / 2 + 5
-    const signatureWidth = doc.internal.pageSize.width / 2 - margin - 10
-    
-    // Crear el contenido completo del documento
     let fullContent = SGSST_TEMPLATE.templateText
-    
-    // Reemplazar todos los placeholders del cuerpo principal
     Object.entries(formData).forEach(([key, value]) => {
-      if (value && key !== 'responsible_signature_name' && key !== 'legal_representative_name' && 
-          key !== 'responsible_signature_date' && key !== 'legal_representative_date') {
-        fullContent = fullContent.replace(new RegExp(`{${key}}`, 'g'), value)
+      if (value && !["responsible_signature_name", "legal_representative_name", "responsible_signature_date", "legal_representative_date"].includes(key)) {
+        fullContent = fullContent.replace(new RegExp(`{${key}}`, "g"), value)
       }
     })
-    
-    // Agregar título
-    setSafeCloudPdfTitle(doc)
-    doc.text(SGSST_TEMPLATE.title, 105, 20, { align: 'center' })
-    
-    // Configurar el contenido principal
-    setSafeCloudPdfBody(doc)
-    const splitText = doc.splitTextToSize(fullContent, pageWidth)
-    
-    // Posición inicial para el contenido
-    let currentY = 40
-    
-    // Renderizar el contenido principal con manejo de páginas
-    splitText.forEach((line: string, index: number) => {
-        // Si estamos cerca del final de la página, añadir nueva página
-        if (currentY > doc.internal.pageSize.height - 60) {
-          doc.addPage()
-          currentY = 20
-        }
-        
-        doc.text(line, margin, currentY)
-        currentY += 5.5
-      })
-    
-    // Añadir espacio antes de las firmas
-    if (currentY > doc.internal.pageSize.height - 100) {
-      doc.addPage()
-      currentY = 20
-    } else {
-      currentY += 20
-    }
-    
-    // Agregar sección de firmas en la última página
-    setSafeCloudPdfSection(doc)
-    doc.text("FIRMAS:", margin, currentY)
-    currentY += 15
-    
-    // Línea de firma del responsable
-    setSafeCloudPdfBody(doc)
-    doc.line(margin, currentY, margin + signatureWidth, currentY)
-    doc.text(formData.responsible_signature_name || "_________________________", margin, currentY + 10)
-    doc.text("Responsable SGSST", margin, currentY + 20)
-    doc.text(`Fecha: ${formData.responsible_signature_date || "_____________"}`, margin, currentY + 30)
-    
-    // Línea de firma del representante legal
-    doc.line(secondSignatureX, currentY, secondSignatureX + signatureWidth, currentY)
-    doc.text(formData.legal_representative_name || "_________________________", secondSignatureX, currentY + 10)
-    doc.text("Representante Legal", secondSignatureX, currentY + 20)
-    doc.text(`Fecha: ${formData.legal_representative_date || "_____________"}`, secondSignatureX, currentY + 30)
-    
-    // Guardar el PDF
+    const report = managementDocument(SGSST_TEMPLATE.title, "")
+    for (const paragraph of fullContent.split(/\n\s*\n/)) report.paragraph(paragraph)
+    report.signatures([
+      { label: "Responsable SG-SST", detail: formData.responsible_signature_name, date: formData.responsible_signature_date },
+      { label: "Representante legal", detail: formData.legal_representative_name, date: formData.legal_representative_date },
+    ])
+    const doc = report.doc
     void saveCorporatePdf(doc, { documentName: SGSST_TEMPLATE.title }, `${SGSST_TEMPLATE.title}.pdf`)
   }
 

@@ -7,7 +7,7 @@ async function main() {
   const items = definitions.map((d, i) => api.mapIndicator(indicator(d.code, period, i % 3 ? {} : { value: i === 0 ? 0 : i * 7.2, numerator: i, denominator: 10, status: 'CALCULATED', origin: 'DERIVED', effectivePeriod: period, missing: [], sourceCompleteness: 'COMPLETE' }), 'company', definitions))
   const input = { companyName: 'Empresa de prueba - revisión gerencial', period, definitions: catalog, items, scope: 'general' }
   const blob = await buildIndicatorReportPdf(input), pdf = await PDFDocument.load(await blob.arrayBuffer())
-  assert.ok(pdf.getPageCount() >= 4); assert.ok(pdf.getPages().every(page => page.getWidth() === 512 && page.getHeight() === 644))
+  assert.ok(pdf.getPageCount() >= 4); assert.ok(pdf.getPages().every(page => page.getWidth() === 512 && page.getHeight() === 622))
   fs.writeFileSync('/tmp/sst-gerencial-body.pdf', Buffer.from(await blob.arrayBuffer()))
   const chosen = items.find(i => i.code === 'P7'), definition = catalog.find(d => d.code === 'P7')
   const history = [0, null, 75, 100].map((v, i) => ({ ...chosen, period: { start: `2026-0${i + 1}-01`, end: `2026-0${i + 1}-28` }, label: `Mes ${i + 1}`, value: v, status: v === null ? 'INSUFFICIENT' : 'CALCULATED', origin: v === null ? 'NONE' : 'DERIVED' }))

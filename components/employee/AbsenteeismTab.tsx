@@ -13,7 +13,7 @@ import { SafeCloudFormDrawer } from "@/components/ui/safecloud-form-drawer"
 import { Label } from "@/components/ui/label"
 import { Calendar, Download, FileText, Plus, Trash2, Upload } from "lucide-react"
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE, setSafeCloudPdfBody, setSafeCloudPdfTitle } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 import { cn } from "@/lib/utils"
 import { Pencil } from "lucide-react"
 
@@ -229,25 +229,15 @@ export function AbsenteeismTab({ employee }: { employee: Employee }) {
   }
 
   const downloadRecordPDF = (r: AbsenteeismRecord) => {
-    const doc = createSafeCloudPdf()
-    const margin = SAFE_CLOUD_PDF_STYLE.marginX
-    setSafeCloudPdfTitle(doc)
-    doc.text("Registro de Ausentismo Laboral", 105, 18, { align: "center" })
-
-    setSafeCloudPdfBody(doc)
-    doc.text(`Empleado: ${employee.name} ${employee.lastName}`, margin, 35)
-    doc.text(`Tipo: ${r.type}`, margin, 45)
-    doc.text(`Subtipo: ${r.subType}`, margin, 55)
-    doc.text(`Inicio: ${r.startDate}`, margin, 65)
-    doc.text(`Fin: ${r.endDate}`, margin, 75)
-    doc.text(`Días: ${daysBetween(r.startDate, r.endDate)}`, margin, 85)
-
-    doc.text("Observaciones:", margin, 97)
-    const obs = doc.splitTextToSize(r.notes || "—", doc.internal.pageSize.getWidth() - margin * 2)
-    doc.text(obs, margin, 107)
-
-    void saveCorporatePdf(doc, { documentName: "Registro de Ausentismo Laboral" }, `ausentismo-${employee.id}-${r.id}.pdf`)
+    const report = managementDocument("Registro de Ausentismo Laboral", `${employee.name} ${employee.lastName}`)
+    report.table("Datos del registro", ["Campo", "Información"], [
+      ["Empleado", `${employee.name} ${employee.lastName}`], ["Tipo", r.type], ["Subtipo", r.subType],
+      ["Inicio", r.startDate], ["Fin", r.endDate], ["Días", String(daysBetween(r.startDate, r.endDate))],
+    ], [1, 2])
+    report.heading("Observaciones"); report.paragraph(r.notes || "Sin observaciones.")
+    void saveCorporatePdf(report.doc, { documentName: "Registro de Ausentismo Laboral" }, `ausentismo-${employee.id}-${r.id}.pdf`)
   }
+
 
   return (
     <div className="space-y-6">

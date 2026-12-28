@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib"
 import { categories, type Definition } from "./catalog"
 import { displayValue, hasRecordedResult, type Indicator, type Period, type Point } from "./model"
+import { documentBodyGeometry, PDF_BODY_LAYOUT_ID, PDF_DOCUMENT_STANDARD } from "../pdf/document-standard"
 
 export type IndicatorReportInput = {
   companyName: string; period: Period; definitions: Definition[]; items: Indicator[]
@@ -17,11 +18,13 @@ export async function buildIndicatorReportPdf(input: IndicatorReportInput): Prom
   if (!input.items.length) throw new Error("No hay resultados registrados para exportar en el período seleccionado.")
   if (input.items.some(item => !input.definitions.some(d => d.code === item.code))) throw new Error("No hay fichas completas para generar el informe.")
   const pdf = await PDFDocument.create()
+  pdf.setKeywords([PDF_BODY_LAYOUT_ID])
   const body = await pdf.embedFont(StandardFonts.TimesRoman), bold = await pdf.embedFont(StandardFonts.TimesRomanBold), italic = await pdf.embedFont(StandardFonts.TimesRomanItalic)
   const chartFont = await pdf.embedFont(StandardFonts.Helvetica), chartBold = await pdf.embedFont(StandardFonts.HelveticaBold)
-  const left = 22, right = 490, top = 622, bottom = 22, width = right - left
-  let page: PDFPage = pdf.addPage([512, 644]), y = top, tableNumber = 0, figureNumber = 0
-  const addPage = () => { page = pdf.addPage([512, 644]); y = top }
+  const geometry = documentBodyGeometry()
+  const left = 22, right = geometry.sourceWidth - 22, top = geometry.sourceHeight - 22, bottom = 22, width = right - left
+  let page: PDFPage = pdf.addPage([geometry.sourceWidth, geometry.sourceHeight]), y = top, tableNumber = 0, figureNumber = 0
+  const addPage = () => { page = pdf.addPage([geometry.sourceWidth, geometry.sourceHeight]); y = top }
   function ensure(height: number) { if (y - height < bottom) addPage() }
   function lines(value: unknown, font: PDFFont, size: number, maxWidth = width): string[] {
     const result: string[] = []
@@ -43,7 +46,7 @@ export async function buildIndicatorReportPdf(input: IndicatorReportInput): Prom
   }
   function draw(value: unknown, x: number, baseline: number, font = body, size = 12, color = colors.ink) { page.drawText(clean(value), { x, y: baseline, font, size, color }) }
   function paragraph(value: string, options: { font?: PDFFont; size?: number; leading?: number; color?: ReturnType<typeof rgb> } = {}) {
-    const font = options.font ?? body, size = options.size ?? 12, leading = options.leading ?? 21
+    const font = options.font ?? body, size = options.size ?? 12, leading = options.leading ?? PDF_DOCUMENT_STANDARD.bodyLeadingPt
     for (const line of lines(value, font, size)) { ensure(leading); draw(line, left, y - size, font, size, options.color); y -= leading }
     y -= 6
   }

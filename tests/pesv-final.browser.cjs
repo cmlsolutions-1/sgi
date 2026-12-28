@@ -29,6 +29,7 @@ async function run() {
     let data = [], status = 200
     if (p.includes('/pesv/') && fail) { await route.fulfill({ status: 503, json: { ok: false, message: 'Servicio PESV no disponible' } }); return }
     if (p === '/api/modules/me') data = modules
+    else if (p === '/api/company/test-company') data = { id: 'test-company', name: 'Empresa de prueba', nit: '901444444-4' }
     else if (p.endsWith('/unread-count')) data = { count: 0 }
     else if (p === '/api/notifications') data = { items: [], total: 0 }
     else if (p.endsWith('/export')) { await route.fulfill({ contentType: 'application/pdf', body: exportBytes }); return }

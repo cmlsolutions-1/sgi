@@ -14,7 +14,7 @@ const protocol = { id: protocolId, version: 3, level: 'Básico', rateConstant: 5
 const report = { id: 'report-api', year, reportVersion: 7, version: 2, status: 'DRAFT', level: 'Básico', createdAt: `${year}-01-10T12:00:00Z`, rows: [{ category: 'ORGANIZATION', label: 'companyName', value: 'Empresa API' }], steps: [], sourceSnapshot: { capturedAt: `${year}-01-10`, measurements: [], reviews: [], completeness: { complete: false, missing: ['CSV_REVIEW:Q1'] }, documents: [] } }
 let browser
 async function run() {
-  const pdf = await PDFDocument.create(); pdf.addPage(); const exportBytes = Buffer.from(await pdf.save()), exports = []
+  const pdf = await PDFDocument.create(); pdf.addPage().drawText('Reporte de autogestion PESV - prueba aislada'); const exportBytes = Buffer.from(await pdf.save()), exports = []
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
   const origin = process.env.TEST_ORIGIN || 'http://localhost:3001', errors = [], writes = []
@@ -34,6 +34,7 @@ async function run() {
     } else if (pathname.endsWith('/report-api/export')) { exports.push(pathname); await route.fulfill({ contentType: 'application/pdf', body: exportBytes }); return }
     else if (pathname === '/api/modules/me') data = modules
     else if (pathname === '/api/company/me') data = { id: 'company-test', name: 'Empresa API' }
+    else if (pathname === '/api/company/company-test') data = { id: 'company-test', name: 'Empresa API', nit: '901555555-5' }
     else if (pathname.startsWith('/api/user/')) data = { id: 'isolated-browser-test', name: 'Prueba' }
     else if (pathname === '/api/notifications/unread-count') data = { count: 0 }
     else if (pathname === '/api/notifications') data = { items: [], total: 0 }
@@ -68,7 +69,9 @@ async function run() {
   assert.equal(await page.getByRole('menuitem', { name: 'Registrar presentación', exact: true }).getAttribute('aria-disabled'), 'true')
   const download = page.waitForEvent('download')
   await page.getByRole('menuitem', { name: 'Descargar PDF', exact: true }).click()
-  assert.equal((await download).suggestedFilename(), `pesv-autogestion-${year}.pdf`)
+  const downloaded = await download
+  assert.equal(downloaded.suggestedFilename(), `pesv-autogestion-${year}.pdf`)
+  await downloaded.saveAs('/tmp/pesv-autogestion-company-identity.pdf')
   assert.deepEqual(exports, ['/api/pesv/indicators/annual-reports/report-api/export'])
   await page.keyboard.press('Escape')
   await page.screenshot({ path: '/tmp/pesv-indicators-reports.png', fullPage: true })

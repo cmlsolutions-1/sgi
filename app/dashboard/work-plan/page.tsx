@@ -17,10 +17,9 @@ import {
   Upload,
   UserRound,
 } from "lucide-react"
-import autoTable from "jspdf-autotable"
 import { toast } from "sonner"
 import { downloadCorporatePdfBlob, saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf"
-import { createSafeCloudPdf } from "@/lib/pdf/safecloud-pdf-style"
+import { managementDocument } from "@/lib/pdf/management-document"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -692,107 +691,14 @@ export default function WorkPlanPage() {
     }
 
     const year = yearFilter === "all" ? currentYear : Number(yearFilter)
-    const doc = createSafeCloudPdf()
-    const pageWidth = doc.internal.pageSize.getWidth()
-    const pageHeight = doc.internal.pageSize.getHeight()
-    const margin = 14
-    const contentWidth = pageWidth - margin * 2
-    const primaryColor: [number, number, number] = [31, 92, 77]
-    const softColor: [number, number, number] = [235, 244, 241]
-    let y = 16
-
-    function ensureSpace(requiredHeight: number) {
-      if (y + requiredHeight <= pageHeight - 22) return
-      doc.addPage()
-      y = 18
-    }
-
-    function sectionTitle(title: string) {
-      ensureSpace(12)
-      doc.setFillColor(...softColor)
-      doc.setDrawColor(210, 226, 220)
-      doc.roundedRect(margin, y, contentWidth, 9, 2, 2, "FD")
-      doc.setFont("helvetica", "bold")
-      doc.setFontSize(10)
-      doc.setTextColor(...primaryColor)
-      doc.text(title.toUpperCase(), margin + 3, y + 6)
-      y += 14
-    }
-
-    function addParagraph(text: string) {
-      const lines = doc.splitTextToSize(text, contentWidth)
-      ensureSpace(lines.length * 5 + 2)
-      doc.setFont("helvetica", "normal")
-      doc.setFontSize(9)
-      doc.setTextColor(30, 41, 59)
-      doc.text(lines, margin, y)
-      y += lines.length * 5 + 3
-    }
-
-    doc.setFillColor(...primaryColor)
-    doc.roundedRect(margin, y, contentWidth, 25, 3, 3, "F")
-    doc.setTextColor(255, 255, 255)
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(15)
-    doc.text("PLAN ANUAL DE TRABAJO SG-SST", margin + 5, y + 9)
-    doc.setFont("helvetica", "normal")
-    doc.setFontSize(9)
-    doc.text(`Vigencia: ${year}`, margin + 5, y + 16)
-    doc.text(`Fecha de generacion: ${formatDate(new Date().toISOString())}`, pageWidth - margin - 5, y + 16, {
-      align: "right",
-    })
-    y += 33
-
-    sectionTitle("Alcance del documento")
-    addParagraph(
-      "Este documento consolida las actividades pendientes de aprobacion por parte del jefe. Una vez firmado, el archivo debe cargarse como evidencia para marcar las actividades seleccionadas como aprobadas.",
-    )
-
-    sectionTitle("Actividades seleccionadas")
-    autoTable(doc, {
-      startY: y,
-      theme: "grid",
-      margin: { left: margin, right: margin },
-      head: [["No.", "Actividad", "Objetivo", "Responsable", "Presupuesto", "Evidencia"]],
-      body: itemsToApprove.map((item, index) => [
-        index + 1,
-        item.activity,
-        item.objective,
-        item.responsibleName,
-        formatCurrency(item.budget),
-        item.evidence,
-      ]),
-      styles: {
-        font: "helvetica",
-        fontSize: 7.5,
-        cellPadding: 2.2,
-        lineColor: [220, 226, 224],
-        lineWidth: 0.1,
-        textColor: [30, 41, 59],
-      },
-      headStyles: { fillColor: primaryColor, textColor: 255, fontStyle: "bold" },
-      columnStyles: {
-        0: { cellWidth: 10, halign: "center" },
-        1: { cellWidth: 32 },
-        2: { cellWidth: 48 },
-        3: { cellWidth: 30 },
-        4: { cellWidth: 25 },
-        5: { cellWidth: contentWidth - 145 },
-      },
-    })
-    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 12
-
-    sectionTitle("Revision y aprobacion")
-    addParagraph("Nombre jefe:")
-    ensureSpace(34)
-    doc.setDrawColor(120, 130, 140)
-    doc.line(margin, y + 18, margin + 78, y + 18)
-    doc.line(pageWidth - margin - 78, y + 18, pageWidth - margin, y + 18)
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(8.5)
-    doc.setTextColor(30, 41, 59)
-    doc.text("Nombre y firma del jefe", margin, y + 24)
-    doc.text("Fecha de aprobacion", pageWidth - margin - 78, y + 24)
+    const report = managementDocument("Plan anual de trabajo SG-SST", `Vigencia: ${year}`, { landscape: true })
+    report.heading("Alcance del documento")
+    report.paragraph("Este documento consolida las actividades pendientes de aprobación por parte del jefe. Una vez firmado, el archivo debe cargarse como evidencia para marcar las actividades seleccionadas como aprobadas.")
+    report.table("Actividades seleccionadas", ["No.", "Actividad", "Objetivo", "Responsable", "Presupuesto", "Evidencia"],
+      itemsToApprove.map((item, index) => [String(index + 1), item.activity, item.objective, item.responsibleName, formatCurrency(item.budget), item.evidence]),
+      [1, 3, 4, 3, 2, 3])
+    report.signatures([{ label: "Nombre y firma del jefe" }, { label: "Fecha de aprobación" }])
+    const doc = report.doc
 
     void saveCorporatePdf(doc, { documentName: "Plan de Trabajo SG-SST" }, `Plan_Trabajo_${year}_Pendiente_Aprobacion.pdf`)
     toast.success("Documento generado para firma del jefe")

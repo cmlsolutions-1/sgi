@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Plus, Calendar, User, Building, FileText, Download, CheckCircle, CircleDashed, Upload } from "lucide-react";
 import { Employee } from "@/lib/mock-data";
 import { saveCorporatePdf } from "@/lib/pdf/safecloud-corporate-pdf";
-import { createSafeCloudPdf, SAFE_CLOUD_PDF_STYLE, setSafeCloudPdfBody, setSafeCloudPdfTitle } from "@/lib/pdf/safecloud-pdf-style";
+import { managementDocument } from "@/lib/pdf/management-document";
 
 type MedicalEvaluationType = 'preoccupational' | 'periodic' | 'postoccupational' | 'other';
 
@@ -106,29 +106,17 @@ export function MedicalEvaluationTab({ employee, onAddEvaluation }: MedicalEvalu
   };
 
   const downloadEvaluation = (evaluation: MedicalEvaluation) => {
-    const doc = createSafeCloudPdf();
-    const margin = SAFE_CLOUD_PDF_STYLE.marginX;
+    const report = managementDocument("Evaluación Médico-Ocupacional", `${employee.name} ${employee.lastName}`);
+    report.table("Datos de la evaluación", ["Campo", "Información"], [
+      ["Empleado", `${employee.name} ${employee.lastName}`],
+      ["Tipo", getTypeLabel(evaluation.type)], ["Fecha", evaluation.date],
+      ["Resultado", evaluation.result === 'apt' ? 'Apto' : evaluation.result === 'not_apt' ? 'No Apto' : 'Condicionalmente Apto'],
+      ["Profesional médico", evaluation.medicalProfessional || 'N/A'], ["Entidad", evaluation.entity || 'N/A'],
+      ...(evaluation.nextEvaluationDate ? [["Próxima evaluación", evaluation.nextEvaluationDate]] : []),
+    ], [1, 2]);
+    report.heading("Observaciones"); report.paragraph(evaluation.observations || "Sin observaciones.");
     
-    setSafeCloudPdfTitle(doc);
-    doc.text(`Evaluación Médico-Ocupacional`, 105, 20, { align: 'center' });
-    
-    setSafeCloudPdfBody(doc);
-    doc.text(`Empleado: ${employee.name} ${employee.lastName}`, margin, 40);
-    doc.text(`Tipo: ${getTypeLabel(evaluation.type)}`, margin, 50);
-    doc.text(`Fecha: ${evaluation.date}`, margin, 60);
-    doc.text(`Resultado: ${evaluation.result === 'apt' ? 'Apto' : evaluation.result === 'not_apt' ? 'No Apto' : 'Condicionalmente Apto'}`, margin, 70);
-    doc.text(`Profesional Médico: ${evaluation.medicalProfessional || 'N/A'}`, margin, 80);
-    doc.text(`Entidad: ${evaluation.entity || 'N/A'}`, margin, 90);
-    
-    if (evaluation.nextEvaluationDate) {
-      doc.text(`Próxima Evaluación: ${evaluation.nextEvaluationDate}`, margin, 100);
-    }
-    
-    doc.text('Observaciones:', margin, 110);
-    const obsLines = doc.splitTextToSize(evaluation.observations, doc.internal.pageSize.getWidth() - margin * 2);
-    doc.text(obsLines, margin, 120);
-    
-    void saveCorporatePdf(doc, { documentName: "Evaluación Médico-Ocupacional" }, `evaluacion-medica-${employee.id}-${evaluation.id}.pdf`);
+    void saveCorporatePdf(report.doc, { documentName: "Evaluación Médico-Ocupacional" }, `evaluacion-medica-${employee.id}-${evaluation.id}.pdf`);
   };
 
   return (
